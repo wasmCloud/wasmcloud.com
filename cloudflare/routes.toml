@@ -1,13 +1,25 @@
+# wasmcloud.com's redirects and response headers, served by the Cloudflare
+# Worker in this folder. scripts/routes2json.py turns this file into
+# worker/routes.generated.json (`make cf`); edit this file, never the JSON.
+#
+# The format is the one Netlify used, which served the site until 2026-11-19:
+#
+#   redirects    the first matching rule wins. `force = true` lets a rule
+#                replace a file at the same path; without it, a file wins.
+#                A trailing /* captures the rest of the path as :splat.
+#                A source may be scoped to one hostname: https://host/path.
+#   [[headers]]  every matching block applies, in order.
+#
+# routes2json.py refuses anything the Worker does not implement and names the
+# rule, so an unsupported rule fails the build instead of being dropped.
+
 redirects = [
   # docs.wasmcloud.com (the retired docs host) → wasmcloud.com/docs/.
-  # docs.wasmcloud.com is a domain alias of this Netlify site; without these
-  # rules it serves a full duplicate of the site instead of redirecting.
+  # docs.wasmcloud.com is attached to the same Worker; without these rules it
+  # serves a full duplicate of the site instead of redirecting.
   { from = "https://docs.wasmcloud.com/", to = "https://wasmcloud.com/docs/overview/", status = 301, force = true },
-  { from = "http://docs.wasmcloud.com/", to = "https://wasmcloud.com/docs/overview/", status = 301, force = true },
   { from = "https://docs.wasmcloud.com/docs/*", to = "https://wasmcloud.com/docs/:splat", status = 301, force = true },
-  { from = "http://docs.wasmcloud.com/docs/*", to = "https://wasmcloud.com/docs/:splat", status = 301, force = true },
   { from = "https://docs.wasmcloud.com/*", to = "https://wasmcloud.com/docs/:splat", status = 301, force = true },
-  { from = "http://docs.wasmcloud.com/*", to = "https://wasmcloud.com/docs/:splat", status = 301, force = true },
 
   # quick links
   { from = "/cloud", to = "/docs/kubernetes-operator/", status = 301 },
@@ -417,16 +429,14 @@ redirects = [
   { from = "/blog/2022-05-23_ghcr-actions", to = "/blog/deploying-wasmcloud-actors-from-github-packages/", status = 301 },
 ]
 
-# Serve docs Markdown inline, including files directly under /docs/.
+# Security headers on every response.
 [[headers]]
-  for = "/docs/*.md"
+  for = "/*"
   [headers.values]
-    Content-Type = "text/plain; charset=utf-8"
-
-[[headers]]
-  for = "/docs/**/*.md"
-  [headers.values]
-    Content-Type = "text/plain; charset=utf-8"
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "microphone=(),camera=(),autoplay=()"
 
 # Everything under /assets/ is written by webpack with a content hash in its
 # name (main.a1143984.js, washdev-640bdbac….gif), so a URL never changes what
@@ -441,8 +451,8 @@ redirects = [
   for = "/*"
   [headers.values]
     # Third-party hosts: Google Tag Manager and the tags it loads, HubSpot
-    # (tracking and the /contact form with reCAPTCHA), Reo, Algolia DocSearch,
-    # Netlify RUM and YouTube embeds. A tag added in GTM needs its hosts here.
+    # (tracking and the /contact form with reCAPTCHA), Reo, Algolia DocSearch
+    # and YouTube embeds. A tag added in GTM needs its hosts here.
     Content-Security-Policy-Report-Only = """\
       default-src 'self'; \
       script-src 'self' 'unsafe-inline' \
@@ -469,7 +479,3 @@ redirects = [
       base-uri 'self'; \
       form-action 'self'"""
     Strict-Transport-Security = "max-age=63072000; includeSubDomains"
-
-# force redirects from 'docs' to 'docs/'
-[build.processing.html]
-  pretty_urls = true

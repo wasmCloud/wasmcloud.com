@@ -2,7 +2,7 @@
 //
 // One page that forwards to the wasmCloud Slack invite, as the Netlify
 // project behind slack.wasmcloud.com served it until 2026-11-19. /slack on
-// wasmcloud.com redirects here (netlify.toml), so the invite link lives in
+// wasmcloud.com redirects here (routes.toml), so the invite link lives in
 // one place: to change it, edit src/index.html and deploy.
 //
 // What it keeps from Netlify: the page at / and /index.html, with the same
