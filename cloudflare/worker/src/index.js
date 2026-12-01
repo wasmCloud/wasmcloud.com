@@ -1,28 +1,25 @@
 // wasmcloud-www: wasmcloud.com on Cloudflare Workers.
 //
-// Netlify serves wasmcloud.com from one deploy: the Docusaurus build, the
-// redirects and headers in netlify.toml, and static/_headers. This Worker
-// holds the same three things. The build sits in its static assets, and the
-// rules sit in routes.generated.json, which scripts/netlify2cf.py writes from
-// the Netlify files. Nothing about routing is decided here that is not in
-// that table or observed on production; see router.js for the matching
-// semantics and netlify2cf.py for why this is not a Cloudflare _redirects
-// file.
+// The Docusaurus build sits in the Worker's static assets, and the redirects
+// and headers sit in routes.generated.json, which scripts/routes2json.py
+// writes from routes.toml. The behaviour around them (pretty URLs, file
+// lookup, the default headers) reproduces what Netlify did when it served the
+// site, as observed on production before the move on 2026-11-19. See
+// router.js for the matching semantics and routes2json.py for why this is not
+// a Cloudflare _redirects file.
 //
 // Per request, in order:
-//   1. Plain http -> https on the same host; www -> the bare domain. Netlify
-//      does both before any rule runs, and neither is in a file.
+//   1. Plain http -> https on the same host; www -> the bare domain. Both
+//      before any rule runs, and neither is in routes.toml.
 //   2. Test host? (TEST_HOSTS, *.workers.dev) -> every response gets
 //      X-Robots-Tag: noindex, nofollow.
 //   3. AI agent?  (User-Agent in agents.json, or Accept: text/markdown) -> a
 //      page that would answer 200 text/html answers as Markdown instead.
-//   4. Redirect rules, then static assets with Netlify's pretty-URL
-//      behaviour, then 404.html.
+//   4. Redirect rules, then static assets with pretty URLs, then 404.html.
 //
 // The asset binding is configured with html_handling "none" and
 // not_found_handling "none" (wrangler.jsonc), so it does exactly one thing:
-// return the file at a path, or 404. Every pretty-URL decision is made here,
-// where it can match Netlify's.
+// return the file at a path, or 404. Every pretty-URL decision is made here.
 
 import agentConfig from '../agents.json';
 import generated from '../routes.generated.json';
@@ -38,7 +35,7 @@ const PRIMARY = generated.primary;
 // preview URL) is answered as the primary.
 const HOSTS = new Set(generated.hosts);
 // Asset paths of the HTML pages that have a build-time Markdown twin
-// (/docs/faq/index.html). Written by netlify2cf.py after html2md.py has run,
+// (/docs/faq/index.html). Written by routes2json.py after html2md.py has run,
 // so "does this page have a Markdown version" is answered from memory.
 const TWINS = new Set(generated.twins || []);
 // Every file in the assets, and the same list keyed by lower-cased path.
@@ -49,7 +46,7 @@ const FILES_BY_LOWER = new Map((generated.files || []).map((f) => [f.toLowerCase
 
 // Markdown responses name the page's real home, whichever host served them.
 const CANONICAL_ORIGIN = `https://${PRIMARY}`;
-// Netlify's default for everything it serves.
+// The default for everything served, as Netlify sent it.
 const DEFAULT_CACHE_CONTROL = 'public,max-age=0,must-revalidate';
 // The statuses that are a file being served: a Cache-Control from a header
 // block applies to these and to nothing else.
@@ -58,7 +55,7 @@ const CACHEABLE = new Set([200, 206, 304]);
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    // Netlify does these two before any rule runs, so the Worker does too.
+    // These two come before any rule runs.
     // Plain http goes to https on the same host (never in local development,
     // which is http only), then www goes to the bare domain.
     const local = env.DEV_HOST_HEADER || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
@@ -129,10 +126,6 @@ export default {
     res = new Response(res.body, res);
     const markdown = isMarkdown(res);
     for (const [name, value] of headersFor(HEADERS, c.path)) {
-      // netlify.toml relabels the docs' .md files as text/plain. Here Markdown
-      // is always served as text/markdown: it is what an agent asking for a
-      // .md URL checks for. See "Known differences" in CLOUDFLARE-MIGRATION.md.
-      if (markdown && name.toLowerCase() === 'content-type') continue;
       // A caching rule describes the file at a path (/assets/* is immutable).
       // A 404 or a redirect answered at that path is not the file, and a
       // browser must not keep one for a year.
@@ -254,15 +247,15 @@ function hasMarkdownTwin(c, path) {
   });
 }
 
-/** The URL Netlify treats as an HTML file's own: /a/index.html -> /a/, /a.html -> /a. */
+/** An HTML file's own URL: /a/index.html -> /a/, /a.html -> /a. */
 function prettyUrl(assetPath) {
   if (assetPath.endsWith('/index.html')) return assetPath.slice(0, -'index.html'.length);
   return assetPath.slice(0, -'.html'.length);
 }
 
 /**
- * Serve the visitor's path from static assets, with Netlify's pretty URLs
- * (build.processing.html.pretty_urls = true in netlify.toml).
+ * Serve the visitor's path from static assets, with the pretty URLs Netlify
+ * served (its pretty_urls setting).
  *
  * An HTML page answers 200 at two spellings only: its pretty URL (/docs/faq/,
  * /404) and its file name (/docs/faq/index.html, /404.html). Every other
@@ -274,10 +267,14 @@ function prettyUrl(assetPath) {
  */
 async function serveLocal(c) {
   if (!c.readOnly) {
-    // What Netlify answers to a POST at a static path (its form handler).
-    return new Response('Bad request, missing form', {
-      status: 400,
-      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private,max-age=0' },
+    // Static files answer GET and HEAD only.
+    return new Response('Method not allowed', {
+      status: 405,
+      headers: {
+        allow: 'GET, HEAD',
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'private,max-age=0',
+      },
     });
   }
 
@@ -331,14 +328,6 @@ async function serveLocal(c) {
     }
     return out;
   }
-  // Cloudflare labels scripts text/javascript; Netlify, and so production,
-  // says application/javascript. Same meaning, but parity is by header value.
-  // Before the range handling below, so a script has one type however much
-  // of it was asked for.
-  if (/\.m?js$/.test(assetPath) && res.headers.has('content-type')) {
-    res = new Response(res.body, res);
-    res.headers.set('content-type', 'application/javascript; charset=UTF-8');
-  }
   // The asset layer normally answers a Range request itself (206). Where it
   // answers 200 regardless, slice here. Never when the request carries
   // If-Range: a 200 then can mean "the file changed, here is all of it", and
@@ -383,11 +372,13 @@ async function byteRange(res, range) {
   return new Response(buf.slice(start, end + 1), { status: 206, headers });
 }
 
-/** Netlify's own redirect to a page's pretty URL: a path, query kept. */
+/** The redirect to a page's pretty URL: a path, query kept. */
 function prettyRedirect(c, target) {
-  return new Response(
-    '<HTML><HEAD><TITLE>Document moved</TITLE></HEAD><BODY>Document moved permanently</a></BODY></HTML>',
-    { status: 301, headers: { location: target + c.url.search, 'content-type': 'text/html' } });
+  const location = target + c.url.search;
+  return new Response(`Redirecting to ${location}`, {
+    status: 301,
+    headers: { location, 'content-type': 'text/plain; charset=utf-8' },
+  });
 }
 
 async function notFound(c) {
