@@ -1,1 +1,1 @@
-export const WASMCLOUD_VERSION = '2.12.3';
+export const WASMCLOUD_VERSION = '2.13.0';
