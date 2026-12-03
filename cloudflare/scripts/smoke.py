@@ -2,7 +2,7 @@
 
 parity.py asks "does this deploy answer exactly like that one"; this asks the
 smaller question that still has an answer when there is nothing to compare
-with: does this deploy do what netlify.toml says, right now. CI runs it after
+with: does this deploy do what routes.toml says, right now. CI runs it after
 every deploy.
 
 It reads worker/routes.generated.json (so run `make cf` first) and asserts:

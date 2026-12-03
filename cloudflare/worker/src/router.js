@@ -31,7 +31,7 @@ export function norm(pathname) {
  */
 export function matchPattern(pattern, pathname) {
   // A header pattern with a * in the middle (/docs/*.md), as a regular
-  // expression written by netlify2cf.py.
+  // expression written by routes2json.py.
   if (pattern.glob) return globRegExp(pattern.glob).test(pathname) ? { splat: '' } : null;
   const from = norm(pattern.from);
   if (!pattern.splat) {

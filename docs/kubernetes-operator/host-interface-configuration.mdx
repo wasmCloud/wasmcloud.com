@@ -220,7 +220,9 @@ Three more rules from the shared config reader, all since 2.12.0 and all applyin
 | `subject-allow` | Core subjects the workload may publish and subscribe to |
 | `stream-allow` | JetStream streams the workload may read |
 | `stream-delete-allow` | Streams the workload may purge messages from or delete messages in (since 2.12.0) |
-| `bucket-allow` | Key-value buckets the workload may access |
+| `bucket-allow` | Key-value buckets the workload may access, including writes and key deletion |
+| `bucket-create-allow` | Buckets the workload may create or ensure, through `wasmcloud:nats/kv-admin` (since 2.12.3) |
+| `bucket-delete-allow` | Buckets the workload may delete whole (since 2.12.3) |
 
 `stream-delete-allow` is a second grant on top of `stream-allow`, not a replacement for it: a destructive call checks both, and the subject it affects against `subject-allow` as well. A purge filter has to fit inside `subject-allow`, and deleting a sequence checks that message's stored subject. Reading a stream has never needed `stream-delete-allow`, so an existing declaration keeps working exactly as it did — a workload simply cannot purge or delete until the operator grants it.
 
@@ -239,6 +241,24 @@ Three more rules from the shared config reader, all since 2.12.0 and all applyin
 | `max-deliver` | Deliveries before a poison message is terminated (under `ack-mode: auto`); `0` means server-unlimited | `32` |
 | `subscription-capacity` | Buffered messages per subscription | `1024` |
 | `subscription-capacity-bytes` | Buffered bytes per subscription | 32 MiB |
+
+#### Letting a workload create its own KV buckets
+
+Since 2.12.3 a component can create and delete key-value buckets itself through `wasmcloud:nats/kv-admin`, rather than an operator provisioning every bucket ahead of time. Like everything else here it is deny-by-default and bounded by grants the operator declares:
+
+Every kv-admin call also checks `bucket-allow`, the ordinary use grant: creating needs `bucket-allow` *and* `bucket-create-allow`, deleting needs `bucket-allow` *and* `bucket-delete-allow`, and reading a bucket's configuration needs `bucket-allow` alone.
+
+| Key | Meaning |
+| --- | --- |
+| `bucket-create-allow` | Exact bucket names, or `*` on its own for any name. Unlike `bucket-allow` and `bucket-delete-allow`, which take subject patterns, this key takes no pattern — `cache-*` is refused |
+| `bucket-delete-allow` | Buckets the workload may delete entirely. `bucket-allow` alone permits deleting keys, not the bucket |
+| `bucket-max-bytes` | The largest bucket a workload may create, in bytes, or `unlimited`. **Required** whenever `bucket-create-allow` is set, so that leaving it out can never grant unlimited storage |
+| `bucket-storage-allow` | `file` (the default) and/or `memory`. Memory buckets take server RAM, so they are opt-in |
+| `bucket-replicas` | Replicas for a bucket the workload creates, 1 to 5. Operator-only, and defaults to one |
+
+A `bucket-create-allow: *` from an operator requires the JetStream account to have bounded stream and storage limits — checked at bind, and still required after a workload narrows the grant. Otherwise a workload could create buckets until the server filled up. NATS enforces that budget across every stream and host in the account, so tenants that need independent budgets need separate NATS accounts, not just separate grants.
+
+Creating a bucket that already exists checks compatibility instead of updating it: an existing bucket's configuration and data are never changed, and a mismatch comes back as `config-conflict`.
 
 The entry supports named bindings, so a component can import `wasmcloud:nats` under two labels to bridge two clusters. The plugin's `plugins` declaration can also carry its own egress grants (`allowedHosts`, `allowedIpNameLookups`; since 2.10.0): declared `servers` endpoints are checked at startup and at bind, and cluster-discovered peers are not followed under a ceiling, so list every failover member. For choosing between packages: `wasmcloud:messaging` abstracts the broker away; `wasmcloud:nats` exposes NATS semantics, including explicit acknowledgement, redelivery, and revision-checked writes.
 

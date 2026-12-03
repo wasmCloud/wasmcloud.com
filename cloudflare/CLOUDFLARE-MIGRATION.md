@@ -2,9 +2,11 @@
 
 Production is Cloudflare, since 2026-11-19. One Worker, `wasmcloud-www`, serves
 the whole Docusaurus build from its static assets with the redirects and
-headers Netlify applied, plus a Markdown version of every content page for AI
-agents. Netlify still builds and publishes from `main` but receives no
-traffic; it is the rollback target until it is retired.
+headers in `routes.toml`, plus a Markdown version of every content page for AI
+agents. Netlify, which served the site before, no longer builds or serves it:
+its configuration has left the repository and its GitHub app was removed from
+the repository on 2026-12-01 (see the last checklist below). The rest of this
+file is kept as the record of the move.
 
 | Hostname | State |
 |---|---|
@@ -19,14 +21,14 @@ in `routes` in `wrangler.jsonc`; `scripts/parity.py` still defaults to it.
 
 ## How it fits together
 
-Netlify serves wasmcloud.com from one deploy: the Docusaurus build, the
-`redirects` array and `[[headers]]` blocks in `netlify.toml`, and
-`static/_headers`. Those files stay the single source of the rules. Netlify
-reads them directly; `make cf` turns them into the Worker's routing table.
+The `redirects` array and `[[headers]]` blocks in `routes.toml` are the single
+source of the rules. They keep the format of the `netlify.toml` they came
+from; `make cf` turns them into the Worker's routing table.
 
 | Piece | What it does |
 |---|---|
-| `scripts/netlify2cf.py` | Translates `netlify.toml` and `static/_headers` into `worker/routes.generated.json`. Exits non-zero, naming the rule, on anything it cannot place, including a new top-level section in `netlify.toml`. |
+| `routes.toml` | The redirects and response headers. Edit this, never the generated JSON. |
+| `scripts/routes2json.py` | Translates `routes.toml` into `worker/routes.generated.json`. Exits non-zero, naming the rule, on anything it cannot place, including a new top-level section in `routes.toml`. |
 | `scripts/html2md.py` | Writes a Markdown twin of each content page to `build/assets/_md/`, and adds a `<link rel="alternate" type="text/markdown">` tag to that page's `<head>`. |
 | `worker/src/` | The Worker: Netlify's redirect and pretty-URL behaviour, and the AI-agent branch. |
 | `worker/agents.json` | The AI user agents that get Markdown, and the `Content-Signal` policy. Never add Googlebot or Bingbot. |
@@ -47,9 +49,8 @@ handling.
 All observed on production, and each is in the parity script's fixed list.
 
 - Plain `http` goes to `https` on the same host, and `www` to the bare domain,
-  before any rule runs. Neither is in a file. Because of the first, the three
-  `http://docs.wasmcloud.com/...` rules in `netlify.toml` can never fire; the
-  converter accepts them and leaves them out.
+  before any rule runs. Neither is in a file. Because of the first, an
+  `http://` rule could never fire, so the converter refuses one.
 - `pretty_urls = true`: an HTML page answers 200 at its pretty URL
   (`/docs/faq/`, `/404`) and at its file name (`/docs/faq/index.html`). Every
   other spelling that finds it is a 301 to the pretty URL: no trailing slash,
@@ -58,7 +59,11 @@ All observed on production, and each is in the parity script's fixed list.
 - A rule without `force = true` does not exist where a file does.
 - A redirect's `Location` is the target as the rule wrote it (a path stays a
   path), with the visitor's query string added ahead of any fragment.
-- A `POST` to a static path answers 400, as Netlify's form handler does.
+- A `POST` to a static path answered 400, as Netlify's form handler did. Since
+  2026-12-01 the Worker answers 405 with `Allow: GET, HEAD`, serves scripts
+  with the asset layer's own `text/javascript`, and sends a plain-text body
+  on a pretty-URL redirect: three imitations of Netlify with no use of their
+  own.
 
 ```
 npm run build                    # in the repo root
@@ -71,7 +76,7 @@ python3 scripts/parity.py                              # wasmcloud.com vs next.w
 python3 scripts/smoke.py https://next.wasmcloud.com
 ```
 
-`netlify2cf.py` needs Python 3.11 or later: `make cf PYTHON=python3.12`.
+`routes2json.py` needs Python 3.11 or later: `make cf PYTHON=python3.12`.
 
 Locally, `wrangler dev` pins the hostname, so `make cf-dev` accepts a header
 to choose the host under test:
@@ -101,14 +106,13 @@ admin adds under Settings, Secrets and variables, Actions:
 |---|---|---|
 | Secret | `CLOUDFLARE_API_TOKEN` | A custom token: Account, Workers Scripts, Edit; Zone `wasmcloud.com`, Workers Routes, Edit |
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | The Cosmonic account id |
-| Variable | `GTM_CONTAINER_ID` | The value Netlify's build uses |
-| Variable | `GOOGLE_ANALYTICS_ID` | The value Netlify's build uses |
-| Variable | `HUBSPOT_ID` | The value Netlify's build uses |
-| Variable | `REO_CLIENT_ID` | The value Netlify's build uses |
+| Variable | `GTM_CONTAINER_ID` | The Google Tag Manager container id |
+| Variable | `GOOGLE_ANALYTICS_ID` | The Google Analytics measurement id |
+| Variable | `HUBSPOT_ID` | The HubSpot portal id |
+| Variable | `REO_CLIENT_ID` | The Reo client id |
 
-The four variables are Netlify build environment variables today. A build
-without them ships `localdev` in their place, so the workflow refuses to
-publish from `main` until they are set.
+A build without the four variables ships `localdev` in their place, so the
+workflow refuses to publish from `main` until they are set.
 
 Wrangler is pinned to `4.160.1`, not the `4.165.0` cosmonic.com uses: this
 repo's `.npmrc` only resolves releases at least 7 days old, and `4.165.0` was
@@ -157,9 +161,10 @@ exact pattern at a time, in `BUILD_NOISE` in `scripts/parity.py`.
   `<link rel="alternate" type="text/markdown" href="...">` in their `<head>`.
   It is there for every visitor, and it is the fourth of the four mechanisms
   the agentready.md Markdown tester looks for.
-- **Docs `.md` files are `text/markdown`.** `netlify.toml` relabels them
-  `text/plain` so a browser shows them inline. The Worker serves Markdown as
-  `text/markdown` everywhere. Same bytes.
+- **Docs `.md` files are `text/markdown`.** `netlify.toml` relabelled them
+  `text/plain` so a browser showed them inline. The Worker serves Markdown as
+  `text/markdown` everywhere, and `routes.toml` no longer carries the rule.
+  Same bytes.
 - **No Netlify RUM script.** Netlify appends a `<script
   id="netlify-rum-container">` tag after `</body>` and serves
   `/.netlify/scripts/rum`. Neither exists on Cloudflare.
@@ -184,12 +189,12 @@ exact pattern at a time, in `BUILD_NOISE` in `scripts/parity.py`.
   answered an empty 404 carrying the year-long `Cache-Control` from
   `_headers`, and the asset layer does not answer Range requests with a 206.
   Instead, files under `/assets/` (all content-hashed) are sent
-  `Cache-Control: public, max-age=31536000, immutable` (`netlify.toml`), so a
+  `Cache-Control: public, max-age=31536000, immutable` (`routes.toml`), so a
   returning visitor does not ask for them again. The Worker leaves that
   header off anything that is not the file (a 404, a redirect).
 - Netlify sometimes sends its own default `Strict-Transport-Security`
-  (`max-age=31536000`) instead of the `netlify.toml` value. The Worker always
-  sends the `netlify.toml` value.
+  (`max-age=31536000`) instead of the configured value. The Worker always
+  sends the configured value (now in `routes.toml`).
 
 ## Parity on 2026-11-19
 
@@ -299,7 +304,7 @@ same page byte for byte. It is deployed by hand from that folder, not by the
 workflow. Its Netlify records were A `18.208.88.157` and `98.84.224.111`
 (Netlify DNS also answered AAAA `2600:1f18:16e:df01::258` and `::259`).
 
-The checklist as it was written, kept for the rollback steps:
+The checklist as it was written, kept as the record:
 
 ## Cutover checklist
 
@@ -359,11 +364,20 @@ The checklist as it was written, kept for the rollback steps:
 
 The Wrangler login cannot edit DNS. Rollback needs the dashboard.
 
+Retired on 2026-12-01: Netlify is no longer a rollback target. Its
+configuration has left the repository and it no longer receives pushes, so
+these three steps are history. To undo a bad deploy, roll the Worker back to
+its previous version: `npx --yes wrangler@4.160.1 rollback`.
+
 **After two clean weeks**
 
-- [ ] Remove the custom domains from the Netlify project and disconnect its
-      Git integration
-- [ ] Set `CONTEXT=production` in the workflow if anything in the build has
-      come to depend on it
-- [ ] Update `README.md` and `CONTRIBUTING.md` so nobody thinks a Netlify
+- [x] Disconnect Netlify from the repository (its GitHub app was removed on
+      2026-12-01, so it builds nothing more)
+- [ ] Remove the custom domains from the Netlify project and delete the site
+      (and the `slack.wasmcloud.com` project)
+- [x] Move `netlify.toml` and `static/_headers` to `cloudflare/routes.toml`
+      and rename `netlify2cf.py` to `routes2json.py`
+- [x] Drop the Netlify deploy-preview code (`NETLIFY`, `CONTEXT`,
+      `DEPLOY_PRIME_URL`); nothing in the build needs `CONTEXT`
+- [x] Update `README.md` and `CONTRIBUTING.md` so nobody thinks a Netlify
       deploy reaches visitors

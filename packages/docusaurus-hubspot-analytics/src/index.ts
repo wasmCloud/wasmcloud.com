@@ -9,13 +9,10 @@ export default async function githubStars(
   { enabledInDevelopment, hubspotId, region, pluginContentTypes }: ResolvedOptions,
 ) {
   const isInDevelopment = false && process.env.NODE_ENV === 'development';
-  const isDeployPreview = process.env.NETLIFY && process.env.CONTEXT === 'deploy-preview';
 
   return {
     name: PLUGIN_NAME,
     injectHtmlTags: () => {
-      if (isDeployPreview) return {};
-
       if (isInDevelopment && enabledInDevelopment === false) {
         return {
           headTags: [
