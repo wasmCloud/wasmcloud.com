@@ -1,0 +1,171 @@
+---
+title: 'wasmCloud 2.13.0: Credentials the component never holds'
+authors: [ericgregory]
+date: '2026-12-03'
+description: 'wasmCloud 2.13.0 gives a workload a SPIFFE identity the host holds for it, substitutes API credentials into outgoing requests so a component never carries one, and makes the ingress CA flag actually verify client certificates. With 2.12.3, which brought host plugin volumes to Kubernetes.'
+slug: wasmcloud-2-13-0-release
+about: wasmCloud
+image: './images/2.13-blog-header.webp'
+mentions: [WebAssembly, Kubernetes, Wasmtime, wash, WASI, ComponentModel, NATS, OCIRegistry]
+---
+
+![wasmCloud 2.13.0 release banner](./images/2.13-blog-header.webp)
+
+[wasmCloud 2.13.0](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.13.0) is now available, and this post covers [2.12.3](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.12.3) too, which shipped on November 21 without a post of its own. Between them, 383 commits and 23 breaking changes.
+
+The thread running through 2.13.0 is a component that never holds a credential:
+
+- **Secrets substituted on the way out**: a component's API token lives in its environment as a *placeholder*. The host swaps in the real value as the request leaves, and only for the destination, route, and method an operator authorized. `wash dev` does the same thing locally with `dev.secrets`, so you develop against the shape you deploy
+- **Workload identity**: a workload can run as a SPIFFE identity the host holds and renews on its behalf, using it for outbound mTLS, AWS SigV4 signing, and verifying federated ingress peers
+- **Ingress mTLS that verifies**: `--tls-ca-path` has existed for a while. Until 2.13.0 it read the CA bundle and then ignored it
+
+And from 2.12.3: **host component plugins can mount volumes on Kubernetes**, closing the gap we flagged when the feature landed in 2.12.2 as `wash host`-only.
+
+{/* truncate */}
+
+## At a glance
+
+| Area | 2.12.2 | 2.13.0 |
+|---|---|---|
+| A component's API token | held in its own environment | a placeholder; the host substitutes the value on the way out |
+| `wash dev` credentials | real values in the component | `dev.secrets` placeholders, scoped by destination and route |
+| Workload identity | — | `spec.identityRef`, SVIDs held and renewed by the host |
+| Workload grants | named by workload | named by the verified Kubernetes owner (kind, name, UID) |
+| `--tls-ca-path` | bundle read, client certificates **not** verified | every client must present a certificate that CA issued |
+| Serving certificate rotation | restart the host | `--tls-reload-interval`; `http.tls.reloadInterval` defaults to `30s` |
+| `X-Workload-Id` from the network | passed through | stripped unless the client certificate was verified |
+| Plugin `volumes` on Kubernetes | chart refuses the entry | rendered, with `pluginHostPaths.allowed` gating node paths (2.12.3) |
+| A plugin's volume reservation | released when the plugin stops | held for the host process's life (2.12.3) |
+| Loopback HTTP from a workload | `allowedHostLoopbackPorts` + host flag | also needs an exact URL in `allowedHosts` (2.12.3) |
+| Scratch root | `wasmcloud-scratch` in the system temp directory | `wasmcloud/scratch` in the user cache, mode `0700` |
+| OCI component pulls | unbounded | 256 MiB default, `--max-oci-component-size` |
+| Guest-created KV buckets | — | `wasmcloud:nats/kv-admin`, bounded by operator grants (2.12.3) |
+| Durations in flags and config | humantime | Jiff's friendly format |
+| Rust toolchain / MSRV | 1.96 / 1.95 | 1.100 / 1.98 (both in 2.12.3) |
+
+## Secrets the component never holds
+
+The usual way a component talks to an API is that somebody puts a token in its environment. The token is then inside the sandbox: in a crash dump, in a log line that echoed a header, in whatever the component chooses to do with it.
+
+2.13.0 inverts that. The environment variable holds a placeholder, and the host substitutes the real credential as the request goes out — only to destinations the operator authorized, only on the routes and methods they allowed, and only when the request actually carries the placeholder. A request to anywhere else goes out with the placeholder in it, which is worth nothing.
+
+`wash dev` reproduces this locally, so the component you develop is the component you deploy:
+
+```yaml
+dev:
+  secrets:
+    - env: API_TOKEN
+      fromFile: .secrets/acme-token
+      destinations:
+        - https://api.acme.example
+      routes:
+        - GET /v1
+```
+
+The component reads `API_TOKEN` and sends it as a bearer token exactly as it always would. Only a `GET` under `/v1` at `api.acme.example` gets the real value written in. The file is re-read every second, so a rotating credential rotates underneath a running session, and a failed refresh revokes the value rather than serving a stale one.
+
+By default, substitution happens only on `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`; `TRACE`, `CONNECT`, `TRACK` and `DEBUG` are always refused. An extension method has to be named explicitly in a route.
+
+Alongside this, 2.13.0 adds two new WIT packages — `wasmcloud:credential-broker@0.1.0` for OAuth token exchange with DPoP-bound proofs, and `wasmcloud:crypto@0.1.0` for signing and verification — and supports AWS STS session policies. Together they are what a host needs to mint short-lived, narrowly scoped credentials rather than hand out long-lived ones.
+
+See [`dev.secrets[]`](/docs/wash/config#devsecrets) for the full field list.
+
+## Workload identity
+
+A workload can now name an identity with `spec.identityRef`, and the host holds that identity's SPIFFE X.509 SVID and JWT-SVID on its behalf. It presents the SVID for outbound mTLS, and verifies a peer's X.509-SVID against the trust bundle for that peer's own trust domain — federated domains included. For Amazon S3, S3 Object Lambda and S3 on Outposts it goes further: it exchanges the JWT-SVID at AWS STS through `AssumeRoleWithWebIdentity` and re-signs the request's SigV4 signature with the temporary credentials, so no AWS key ever reaches the guest. Credentials follow a scheduling lease: once it lapses, cached OAuth and STS credentials stop working on their next use, and a retained TLS key cannot keep authenticating.
+
+A host reports in its heartbeat that it understands the field, which the operator records as `status.workloadIdentity` and uses when placing such a workload. Read that flag as a protocol-version marker rather than a readiness signal: every 2.13.0 host reports `true` whether or not an issuer is configured.
+
+What the lease covers is deliberately narrow: identity assignment, and nothing else. Config, secret grants, `allowedHosts`, volumes, and the identity's presentation policy stay unsigned and remain the control plane's to authorize.
+
+:::info[This is a foundation, not a switch to flip]
+wasmCloud ships the host and operator halves of this. It does **not** ship the `WorkloadIdentity` resource or an identity issuer — there is no `WorkloadIdentity` CRD in the chart, and `identityRef` is a plain name reference that a control plane defining that resource has to supply, along with the approved component digests and a signed lease. A host given an `identityRef` with no issuer refuses the workload, and the chart has no values for lease signing yet (`--workload-identity-config` is reachable through `operator.extraArgs`). Treat 2.13.0 as the plumbing landing, not as SPIFFE you can turn on in a stock install.
+:::
+
+[Workload identity](/docs/kubernetes-operator/workload-security#workload-identity) has the details.
+
+## The ingress CA flag now verifies
+
+`wash host --tls-ca-path` is documented as the flag for mutual TLS on the host's HTTP server, and it has been there for several releases. Reading the 2.12.2 source, here is what it did with the bundle after loading and parsing it:
+
+```rust
+// Note: Client certificate verification configuration would go here
+// For now, we'll keep it simple without client cert verification
+debug!("CA certificate loaded, but client certificate verification not yet implemented");
+```
+
+A deployment that set the flag believing it had mutual TLS was accepting anonymous clients. In 2.13.0 the host builds a real client certificate verifier: every client must present a certificate the bundle issued, and the host checks it.
+
+**Provision certificates for every caller before you upgrade**, or drop the flag to keep server-only TLS. This is the breaking change in this release most likely to take someone by surprise, precisely because the configuration does not change — only whether it is enforced.
+
+Two things land with it. Certificates can now rotate without a restart, through `--tls-reload-interval` (or `http.tls.reloadInterval`, which the chart defaults to `30s`); publish the certificate, key and CA together atomically, as a Secret volume does. And `X-Workload-Id` is no longer trusted from the network: the host strips it from any request that arrives without a verified client certificate, so a router only sees it from a peer the listener authenticated. The runtime gateway drops a client-supplied one too.
+
+One caveat worth stating plainly: the runtime gateway still reaches workload hosts over plain HTTP, so this does not authenticate the gateway-to-host hop.
+
+## Plugin volumes reach Kubernetes
+
+When host component plugins gained `volumes` and `volumeMounts` in 2.12.2, the Helm chart refused any entry that used them — the feature reached `wash host` and `wash dev` only. 2.12.3 closes that.
+
+On Kubernetes a plugin volume is an ordinary **Pod** volume, which makes it rather more useful than the config file's `hostPath`-only form: a `configMap`, a `secret`, a `persistentVolumeClaim`, a `csi` volume, an `emptyDir`. (`gitRepo` and `flexVolume` are refused — both can run commands on the node.) The chart mounts each one into the host container under `/var/lib/wasmcloud/host-plugin-volumes/<plugin id>/<volume name>` and writes that path into the generated config.
+
+```yaml
+runtime:
+  hostGroups:
+    - name: default
+      pluginHostPaths:
+        allowed:
+          - /opt/models
+      plugins:
+        - id: model-server
+          image: ghcr.io/example/model-server:0.1.0
+          volumes:
+            - name: models
+              hostPath:
+                path: /opt/models
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+```
+
+A node `hostPath` additionally has to sit inside the host group's `pluginHostPaths.allowed`, which is empty by default and is a separate grant from the workload `hostPaths.allowed`: one names paths on the node, the other names paths inside the host container. Most of the refusals happen at `helm template` time with the plugin named, rather than at host startup.
+
+2.12.3 also fixed the reservation that keeps workloads out of a plugin's directories. It used to last only as long as the plugin held its registration, so a plugin that failed to load, or whose supervisor gave up restarting it, reopened its directories to any workload with a broad enough `hostPath` grant. The reservation now lasts for the life of the host process, and it covers `wash dev` as well.
+
+[Host directories a plugin can read](/docs/runtime/creating-host-component-plugins#host-directories-a-plugin-can-read) has the full rules.
+
+## Smaller things worth knowing
+
+- **A plain `wasi:blobstore` import can reach S3.** The sync multiplexers served only labeled `(implements ...)` imports and left plain ones to the standalone plugins — and there is no standalone S3 plugin, so a plain `wasi:blobstore` import could never reach it. A plain import now routes to the multiplexer when the operator declares its unnamed binding, or when either the operator's base config or the workload's own plain entry names a `backend`.
+- **Workloads can create their own KV buckets** through `wasmcloud:nats/kv-admin`, bounded by `bucket-create-allow`, a mandatory `bucket-max-bytes`, and the JetStream account's own limits. See [the NATS interface docs](/docs/kubernetes-operator/host-interface-configuration#letting-a-workload-create-its-own-kv-buckets).
+- **Custom cache backends.** An embedder can replace compiled-component retention with `Engine::builder().with_cache(...)` and OCI artifact retention with `Host::builder().with_oci_cache(...)`, independently of each other.
+- **OCI pulls are bounded.** A pull holds the whole component in memory, so `--max-oci-component-size` (default 256 MiB) now caps what one registry can make a host allocate.
+- **The gateway keeps workload routes while a host is not ready.** A `Host` whose Ready condition dipped for a single reconcile used to be deregistered, dropping every workload route on it; registering it again restored only its address, so those hostnames served the fallback response until some `Workload` changed. A host that is not ready is now suspended instead: it takes no traffic but keeps its routes, which serve again the moment it is ready.
+
+## Before you upgrade
+
+In rough order of how likely each is to bite:
+
+1. **`--tls-ca-path` now requires client certificates.** Issue them to every caller first, or remove the flag.
+2. **A wildcard `allowedHosts` no longer reaches `localhost`.** Since 2.12.3 a loopback destination needs an exact HTTP(S) URL with its port — `http://localhost:3000`, not `*` or a bare `localhost:3000`. This bites `wash dev` projects hardest, since dev supplies an allow-all list when a project declares none. `wash dev` has *not* lost a carve-out: it still enables the host-side gate unconditionally.
+3. **Durations are parsed by Jiff now.** Everyday spellings (`30s`, `500ms`, `1m30s`, `1.5h`) are unchanged, but units must run largest to smallest with no repeats, and months and years are refused. Rewrite `30m1h` as `1h30m`.
+4. **Scratch moved.** The default root is now `wasmcloud/scratch` under the user's cache directory, and a custom Unix root must be owned by the host user with `0700` permissions. Old scratch under the previous root is not migrated — remove it once the old hosts have stopped.
+5. **Apply the CRDs, and upgrade the operator before the hosts.** `helm upgrade` never applies a chart's `crds/`. A new host running briefly under the old operator refuses broker binds until the new operator re-places those workloads, so roll each workload deployment afterwards.
+6. **Rebuild `secret-source` plugins** against `wasmcloud:host@0.1.7`; its `workload` record now carries `owner`, and hosts refuse the older shape at registration.
+
+```bash
+helm pull oci://ghcr.io/wasmcloud/charts/runtime-operator --version {{WASMCLOUD_VERSION}} --untar --untardir /tmp/wasmcloud-chart
+kubectl apply --server-side -f /tmp/wasmcloud-chart/runtime-operator/crds/
+helm upgrade wasmcloud oci://ghcr.io/wasmcloud/charts/runtime-operator --version {{WASMCLOUD_VERSION}} --namespace wasmcloud
+```
+
+Pass `helm upgrade` the same values files you installed with, and adjust the release name and namespace to your install.
+
+## Keep reading
+
+- [Workload security](/docs/kubernetes-operator/workload-security) — identity, ingress TLS, owner-qualified grants, and the egress policies around them
+- [Host directories a plugin can read](/docs/runtime/creating-host-component-plugins#host-directories-a-plugin-can-read) — plugin volumes on `wash host` and on Kubernetes
+- [`wash` configuration](/docs/wash/config) — `dev.secrets` and the rest of the project config
+- [CRDs](/docs/kubernetes-operator/crds) — what changed in 2.13.0 and why the apply step matters
+
+As always, join us at the [wasmCloud community call](https://wasmcloud.com/community) or on the [CNCF Slack](https://slack.cncf.io/) in `#wasmcloud`.
