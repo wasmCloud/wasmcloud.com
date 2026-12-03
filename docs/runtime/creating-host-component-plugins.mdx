@@ -234,7 +234,7 @@ Required keys: `id`, and exactly one of `image` or `file`. Optional keys (image 
 
 For image sources in an authenticated registry, pass credentials through the environment — `WASH_HOST_PLUGIN_REGISTRY_USER` and `WASH_HOST_PLUGIN_REGISTRY_PASSWORD` (or the `--host-plugin-registry-user` / `--host-plugin-registry-password` flags). Credentials are deliberately kept out of the `--host-plugin` spec string so they never appear in process listings or shell history; both must be set together.
 
-Note that the `--host-plugin` flag grammar covers only the basic fields (`id`, source, `pull`, `digest`, `max-restarts`). The richer fields, `config`/`configFrom`/`secretFrom`, the egress allowlists, `workloadConfig`, `hostOwnedKeys`, `bindings`, and the 2.10.0 additions `allowedHostLoopbackPorts` and `ports`, can only be expressed in a config file (below) or chart values. The 2.12.2 additions `volumes` and `volumeMounts` are config-file only; the flag refuses `volume`, `volumes`, `volume-mount`, and `volumeMounts` by name and says where they belong, rather than reporting them as unknown fields.
+Note that the `--host-plugin` flag grammar covers only the basic fields (`id`, source, `pull`, `digest`, `max-restarts`). The richer fields, `config`/`configFrom`/`secretFrom`, the egress allowlists, `workloadConfig`, `hostOwnedKeys`, `bindings`, and the 2.10.0 additions `allowedHostLoopbackPorts` and `ports`, can only be expressed in a config file (below) or chart values. The 2.12.2 additions `volumes` and `volumeMounts` can likewise only be expressed in a config file or chart values; the flag refuses `volume`, `volumes`, `volume-mount`, and `volumeMounts` by name and says where they belong, rather than reporting them as unknown fields.
 
 ### `wash host` config file
 
@@ -376,10 +376,50 @@ Both lists are checked when the config is read, with the error naming the entry,
 
 A plugin's directories are not held to the workload [`hostPaths.allowed`](../kubernetes-operator/operator-manual/filesystems-and-volumes.mdx#the-host-must-allow-the-path-first) grant: that list governs what *workloads* may mount, while a plugin's volumes come from the host's own configuration. The host's reserved paths still apply, so a plugin may not mount the files the host reads its credentials and configuration from, the `emptyDir` scratch root, or a kernel filesystem such as `/proc`, `/sys`, or `/dev`.
 
-In the other direction, no workload `hostPath` volume may expose a directory a plugin mounts — the directory itself, one inside it, or one containing it — because a workload able to write it could change what the plugin serves. The claim is registered as the plugin loads, so it keeps workloads out from that point rather than revoking a directory a workload already holds, and it stays in place while any copy of the plugin holds it, so one plugin unloading does not release a directory another still mounts. A [custom host](./building-custom-hosts.mdx) can declare the paths on the engine builder to close the gap before its plugins load.
+In the other direction, no workload `hostPath` volume may expose a directory a plugin mounts — the directory itself, one inside it, or one containing it — because a workload able to write it could change what the plugin serves. The claim goes in as the plugin loads, so a workload already holding the directory keeps it. Since 2.12.3 it is then held for the rest of the host process's life: a plugin that fails to load, one that faults, and one whose supervisor has stopped restarting it all keep their directories closed to workloads, where before 2.12.3 any of those released them. A [custom host](./building-custom-hosts.mdx) can declare the paths on the engine builder to reserve them before any plugin loads.
 
-:::warning[Not available through the Helm chart]
-The chart does not render these fields. A `runtime.hostGroups[].plugins` entry carrying `volumes` or `volumeMounts` fails rendering with a message naming the plugin, rather than quietly starting a plugin with no filesystem. In 2.12.2 this is a `wash host` and `wash dev` feature, with no chart value yet.
+#### On Kubernetes
+
+Since 2.12.3 the Helm chart renders both fields, so a plugin can mount volumes on Kubernetes too. (In 2.12.2 an entry carrying either one failed rendering, and the feature reached only `wash host` and `wash dev`.) Declare them on the `runtime.hostGroups[].plugins` entry:
+
+```yaml
+runtime:
+  hostGroups:
+    - name: default
+      pluginHostPaths:
+        allowed:
+          - /opt/models
+      plugins:
+        - id: model-server
+          image: ghcr.io/example/model-server:0.1.0
+          volumes:
+            - name: models
+              hostPath:
+                path: /opt/models
+            - name: bundle
+              configMap:
+                name: ca-bundle
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: bundle
+              mountPath: /etc/bundle
+```
+
+Here a volume is an ordinary **Pod** volume rather than a directory the host already has, so a plugin can be handed a `configMap`, a `secret`, a `persistentVolumeClaim`, a `csi` volume or an `emptyDir` — anything but `gitRepo` and `flexVolume`, which can run commands on the node. The chart mounts each one into the host container under `/var/lib/wasmcloud/host-plugin-volumes/<plugin id>/<volume name>` and writes that directory into the generated config as the plugin volume's `hostPath`, which is why the config file itself only ever needs `hostPath`.
+
+A few rules are the chart's own, enforced at `helm template` time — naming the plugin, or the host group where the setting belongs to the group:
+
+- **The host container's mount mirrors the plugin's.** It is read-only only when every `volumeMounts` entry for that volume sets `readOnly: true`; omitting `readOnly` gives the plugin — and the host container — write access, exactly as in the config file.
+- **A node `hostPath` needs `hostGroups[].pluginHostPaths.allowed`**, which is empty by default, and must be a directory (`type` unset, `Directory`, or `DirectoryOrCreate`). This is a separate list from the workload [`hostPaths.allowed`](../kubernetes-operator/operator-manual/filesystems-and-volumes.mdx#the-host-must-allow-the-path-first): that one names paths inside the host container, while these are paths on the node.
+- A volume name must be a DNS-1123 label of at most 63 characters, as a Pod volume's is, and each volume needs exactly one source.
+- A volume no `volumeMounts` entry uses is refused rather than left sitting in the host container, and a `volumeMounts` entry takes only `name`, `mountPath` and `readOnly` — `subPath` among the keys it refuses.
+- A source the kubelet mounts read-only (`configMap`, `secret`, `downwardAPI`, `projected`, `image`) cannot be mounted writable.
+- The host group's `scratchRoot` may not equal, contain, or sit inside a plugin volume directory under `/var/lib/wasmcloud/host-plugin-volumes/`. This is checked against that directory, not against the `mountPath` the plugin sees.
+
+:::note[Not the same as a workload's volumes]
+These are the *host's* volumes, declared by whoever installs the chart. A workload's own `volumes` and `volumeMounts` are unrelated and still governed by `hostPaths.allowed`.
 :::
 
 ### After loading
