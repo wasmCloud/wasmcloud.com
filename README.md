@@ -21,11 +21,6 @@ for the Docusaurus build, minimatch for the LLM plugin, and the CommonJS-compati
 UUID 11 release for SockJS. Upstream consumers still request vulnerable versions;
 remove each override when their supported ranges include the security fixes.
 
-Deepmerge has no patched upstream release. Its root file dependency and override
-use a [locally hardened copy](vendor/deepmerge/README.md), with regression tests
-covering both ReactPlayer and SVGR. Keep the vendored directory available during
-installation, including in Docker's dependency layer.
-
 ### Build
 
 ```bash
