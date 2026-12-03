@@ -116,10 +116,18 @@ Note that `allowedIpNameLookups` governs the `wasi:sockets` name-lookup interfac
 
 The host consolidates every socket decision into one per-workload policy, backed by connection quotas:
 
-- **Raw-socket egress policy.** Raw `wasi:sockets` connections are evaluated against the workload's `allowedHosts` and an address policy that screens special ranges (link-local including cloud metadata endpoints, multicast, and documentation ranges; optionally private ranges). The host's `--socket-egress` flag decides what a violation costs: `enforce`, the default since 2.11.0, refuses the connection; `count` records would-deny counters without refusing anything. Use `count` to size a policy before committing to it. Companion flags: `--deny-special-ranges` (default on) and `--deny-private-ranges` (default off; reaching a sibling service on a private address is the ordinary in-cluster case). Since 2.10.0 the policy also screens inbound traffic (listens, accepts, and received datagrams), and host plugins carry their own egress ceiling of the same shape, declared on the plugin's [`plugins` entry](./operator-manual/helm-values.mdx#runtimehostgroupsplugins). Since 2.11.0 the unspecified addresses `0.0.0.0` and `::` resolve to the workload's own virtual loopback rather than being admitted as ordinary destinations.
+- **Socket egress policy.** Raw `wasi:sockets` connections — and, since 2.12.3, the addresses a guest's `wasi:http` requests resolve to — are evaluated against the workload's `allowedHosts` and an address policy that screens special ranges (link-local including cloud metadata endpoints, multicast, and documentation ranges; optionally private ranges). The host's `--socket-egress` flag decides what a violation costs: `enforce`, the default since 2.11.0, refuses the connection; `count` records would-deny counters without refusing anything. Use `count` to size a policy before committing to it. Companion flags: `--deny-special-ranges` (default on) and `--deny-private-ranges` (default off; reaching a sibling service on a private address is the ordinary in-cluster case). Since 2.10.0 the policy also screens inbound traffic (listens, accepts, and received datagrams), and host plugins carry their own egress ceiling of the same shape, declared on the plugin's [`plugins` entry](./operator-manual/helm-values.mdx#runtimehostgroupsplugins). Since 2.11.0 the unspecified addresses `0.0.0.0` and `::` resolve to the workload's own virtual loopback rather than being admitted as ordinary destinations.
 - **Connection quotas.** Each workload gets one connection quota across three surfaces: pooled outbound HTTP/gRPC connections (default 128 per workload; a request over quota waits up to `--http-connection-wait`, default 5s), raw `wasi:sockets` connections (default 256; refused immediately rather than waiting, to avoid self-deadlock), and inbound connections (default 256). Per-surface flags (`--max-outbound-http-connections-per-workload`, `--max-outbound-socket-connections-per-workload`, `--max-inbound-socket-connections-per-workload`) and a host-wide ceiling (`--max-connections`; when unset, derived from the process's file-descriptor limit) tune these.
 - **Host ingress ceiling.** Since 2.9.0 the host also bounds its own HTTP listener with `--max-http-ingress-connections` (default: a quarter of the descriptor limit, floor 256). Connections past the ceiling are accepted and immediately closed, so the host stays responsive, and the host raises its soft file-descriptor limit toward the hard limit at startup.
-- **Host loopback access.** The reserved name `host.wasmcloud.internal` is the one sanctioned path from a workload to the machine's loopback, gated by the per-component [`allowedHostLoopbackPorts`](./crds.mdx#component-resource-controls) list *and* the host-level `--allow-host-loopback` flag (off by default), a two-key grant. `127.0.0.1` continues to mean the workload's own virtual loopback.
+- **Host loopback access.** The reserved name `host.wasmcloud.internal` is the one sanctioned path from a workload to the machine's loopback, gated by the per-component [`allowedHostLoopbackPorts`](./crds.mdx#component-resource-controls) list *and* the host-level `--allow-host-loopback` flag (off by default), a two-key grant. `127.0.0.1` continues to mean the workload's own virtual loopback. An entry is a port with its protocol — `5432`, `5432/tcp`, or `53/udp` — so this grant covers raw `wasi:sockets` connections to the machine, and since 2.12.3 HTTP and gRPC to the reserved name as well, which additionally need `allowedHosts` to permit the request's scheme, host and port. There are no ranges, no `*` and no names, deliberately: reaching the machine's own loopback is the most privileged thing this policy grants.
+
+Reaching `localhost` or a loopback literal over HTTP is a **separate and independent** grant, added in 2.12.3: an exact HTTP(S) URL in `allowedHosts`, including the effective port. It needs no host flag and confers no raw sockets.
+
+:::warning[A wildcard `allowedHosts` stopped reaching `localhost` in 2.12.3]
+Before 2.12.3, guest HTTP to `localhost` was matched by the ordinary `allowedHosts` rules, so `allowedHosts: ['*']` reached it. Since 2.12.3 a loopback destination needs an exact URL and the wildcard does not qualify: write `http://localhost:3000` rather than `*` or a bare `localhost:3000`.
+
+This bites `wash dev` projects hardest, because dev supplies an allow-all `allowedHosts` when a project declares none. `wash dev` has *not* lost a carve-out — it still enables the host-side gate unconditionally, so `--allow-host-loopback` is never needed there. Only the workload-side match changed.
+:::
 
 ![Two decision paths for outbound connections from a component. Outbound HTTP: the allowedHosts check is fail closed and always enforced, then the connection quota, where a request over quota waits for a slot (default 5s) before failing. Raw sockets: the destination is checked against allowedHosts and the address policy; a violation goes through the egress mode gate, where enforce mode (the default) denies the connection while count mode records the violation and allows it; connections over the raw-socket quota are refused immediately](../images/egress-decision-path.webp)
 
@@ -135,7 +143,7 @@ Some paths stay refused inside an allowed directory. The host reserves every cre
 Every workload on the host may mount any directory the host allows. `hostPaths.allowed` keeps workloads off the host's own secrets and out of the rest of the filesystem; it does not separate workloads from each other. Workloads that must not share a directory belong on different host groups.
 :::
 
-Ephemeral (`emptyDir`-style) volumes live under the scratch root, [`runtime.hostGroups[].scratchRoot`](./operator-manual/helm-values.mdx#runtimehostgroupsscratchroot) (`--scratch-root`, `WASH_SCRATCH_ROOT`), which defaults to `wasmcloud-scratch` under the system temp directory. A workload's scratch is removed when it stops, and a starting host clears what dead hosts left behind. Under `wash dev` both settings are derived from the session: the project's declared volumes become the allowed paths, and the scratch root moves under the `wash` cache directory, so a dev session that mounts `/tmp` is not refused.
+Ephemeral (`emptyDir`-style) volumes live under the scratch root, [`runtime.hostGroups[].scratchRoot`](./operator-manual/helm-values.mdx#runtimehostgroupsscratchroot) (`--scratch-root`, `WASH_SCRATCH_ROOT`); see [Filesystems and volumes](./operator-manual/filesystems-and-volumes.mdx#the-host-must-allow-the-path-first) for the default, which moved in 2.13.0. A workload's scratch is removed when it stops, and a starting host clears what dead hosts left behind. Under `wash dev` the project's declared volumes become the allowed paths, so a dev session needs neither setting.
 
 ## Outbound client identity (mTLS)
 
@@ -145,6 +153,49 @@ Since 2.10.0 the host can present a client certificate on components' outbound H
 
 :::warning[The identity is presented to any peer that asks]
 The identity is host-wide, which on Kubernetes means host-group-wide, since a group's hosts share one configuration. Every workload authenticates as it, so a workload with broad `allowedHosts` can cause the host to disclose the certificate to an arbitrary endpoint. Pair it with narrow `allowedHosts`, and keep untrusted workloads on a host group without an identity.
+:::
+
+## Ingress TLS and client certificates
+
+A host that serves HTTP can present a certificate (`--tls-cert-path` with `--tls-key-path`, or `runtime.hostGroups[].http.tls` on Kubernetes). Adding a client CA with `--tls-ca-path` turns that into mutual TLS.
+
+:::note[Not a chart value yet]
+The chart renders the certificate and key but never `--tls-ca-path`, so a stock install gets server-only TLS. Pass the flag through `runtime.hostGroups[].extraArgs` and mount the CA bundle yourself to require client certificates on Kubernetes.
+:::
+
+:::warning[`--tls-ca-path` only started enforcing in 2.13.0]
+Before 2.13.0 the host read the CA bundle and then ignored it, logging that client certificate verification was "not yet implemented" and accepting anonymous clients. A deployment that passed the flag believing it had mutual TLS did not. Since 2.13.0 every client must present a certificate the bundle issued, and the host verifies it — so provision certificates for every caller before upgrading, or drop the flag to keep server-only TLS.
+:::
+
+Two related changes land with it:
+
+- **Certificate rotation without a restart.** [`--tls-reload-interval`](../wash/commands.mdx#wash-host) (minimum `1s`) re-reads the certificate, key and CA; on Kubernetes [`http.tls.reloadInterval`](./operator-manual/helm-values.mdx#runtimehostgroupshttptlsreloadinterval) defaults to `30s`. Publish all three together atomically, as a Secret volume does. Removing a trust anchor closes established connections immediately, including in-flight requests and HTTP/2 streams; adding or reordering anchors does not.
+- **`X-Workload-Id` is no longer trusted from the network.** The host strips the header from any request that arrives without a verified client certificate, and from local-routing requests between workloads, so a router only ever sees it from a peer the listener authenticated. The runtime gateway also drops a client-supplied `X-Workload-Id` (2.13.0). Note that the gateway still reaches workload hosts over plain HTTP, so the gateway-to-host hop is not itself authenticated by this.
+
+## Workload identity
+
+Since 2.13.0 a workload can run with a cryptographic identity — a SPIFFE X.509 SVID and JWT-SVID the host holds on its behalf. The host presents the SVID for outbound mTLS; verifies a peer's X.509-SVID against the trust bundle for that peer's own trust domain, federated domains included; and, for Amazon S3, S3 Object Lambda and S3 on Outposts, exchanges the JWT-SVID at AWS STS through `AssumeRoleWithWebIdentity` and re-signs the request's SigV4 signature with the temporary credentials, so no AWS key reaches the guest.
+
+A `Workload` names an identity through `spec.identityRef`. A host reports in its heartbeat that it understands the field, which the operator records as `status.workloadIdentity` and uses when placing such a workload. That flag is a protocol-version marker — every 2.13.0 host reports `true`, older hosts `false` — not a signal that an issuer is configured; the host reports *that* through its `runtime.wasmcloud.dev/verifies-identity-leases` label.
+
+The signed lease binds the identity to one placement — host, workload, namespace, identity name, approved digests, verified owner, a sequence number and an expiry. Everything else travels alongside it unsigned: config, secret grants, `allowedHosts`, volumes, and the identity's presentation policy (JWT audiences, ingress hosts, mTLS destinations) remain the control plane's to authorize.
+
+:::info[What 2.13.0 ships, and what it does not]
+wasmCloud ships the host and operator side of this: the host holds and renews credentials and fails closed when a lease lapses, and the operator signs and renews scheduling leases when started with `--workload-identity-config`. That file is JSON naming a key ID, the per-namespace identity policies, and a `private_key_file` — the Ed25519 signing key lives in a separate PKCS#8 PEM resolved relative to the config's directory, so it takes two mounted files, not one.
+
+It does **not** ship the `WorkloadIdentity` resource itself or an identity issuer. There is no `WorkloadIdentity` CRD in the chart's `crds/` directory — `identityRef` is a plain name reference, and a control plane that defines that resource has to supply it, along with the approved component digests and the signed lease. A host given an `identityRef` with no issuer refuses the workload.
+
+The chart has no values for any of this either. `--workload-identity-config` is reachable through [`operator.extraArgs`](./operator-manual/helm-values.mdx#operatorenv-operatorenvfrom-and-operatorextraargs) with the key mounted via [`operator.volumes`](./operator-manual/helm-values.mdx#operatorvolumes-and-operatorvolumemounts), but there is no first-class value for it yet. Treat workload identity in 2.13.0 as a foundation for a control plane to build on rather than a feature to switch on in a stock install.
+:::
+
+## Owner-qualified grants
+
+Also since 2.13.0, the operator records the Kubernetes owner that created a workload — kind, name and UID — on `Workload.status.owner`, verified before each start, and the host names a workload's grants by that verified owner. A grant can then be scoped to a particular controller rather than to a workload name that several controllers could share. A new UID for the same owner is accepted; a changed kind or name is refused with `OwnerChanged`.
+
+:::warning[Upgrade the operator before the hosts]
+A new host running briefly under the old operator refuses broker binds until the new operator re-places those workloads, because the placement it is running under carries no verified owner. If a single `helm upgrade` rolls both, roll each workload deployment afterwards so its running replicas pick up an owner-qualified placement.
+
+Host component plugins that export `wasmcloud:host/secret-source` also have to be rebuilt against `wasmcloud:host@0.1.7`, whose `workload` record carries `owner`. A host refuses a plugin built against an earlier `secret-source` shape at registration.
 :::
 
 ## Same-host local routing

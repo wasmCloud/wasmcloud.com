@@ -184,7 +184,9 @@ This build command will execute the `install-and-build` script defined in your T
 | `plugins` | array | `[]` | Host plugin declarations: `id` plus an `image`/`file` source for component plugins, with `config`/`configFrom`/`secretFrom`, `bindings`, and `workloadConfig`, which defaults to `allow` in dev (since 2.9.0; `host_plugins` is a deprecated alias). See [Creating host component plugins](../runtime/creating-host-component-plugins.mdx#wash-dev). |
 | `tls_cert_path` | string | - | Path to TLS certificate file for HTTPS |
 | `tls_key_path` | string | - | Path to TLS private key file for HTTPS |
-| `tls_ca_path` | string | - | Path to TLS CA certificate file |
+| `tls_ca_path` | string | - | Path to TLS CA certificate file. Since 2.13.0 setting it requires every client of the dev server to present a certificate that CA issued; before 2.13.0 the bundle was read and ignored |
+| `tls_reload_interval` | string | - | Re-read `tls_cert_path`, `tls_key_path` and `tls_ca_path` on this interval, minimum `1s` (since 2.13.0). Unset reads them once |
+| `secrets` | array | `[]` | Credentials `wash dev` substitutes into the component's outgoing requests, standing in for a host that brokers them (since 2.13.0). See [`dev.secrets[]`](#devsecrets) |
 | `wasi_webgpu` | boolean | `false` | Enable WASI WebGPU support |
 | `wasi_keyvalue_redis_url` | string | - | Redis URL for the keyvalue plugin. Takes precedence over the other keyvalue settings |
 | `wasi_keyvalue_nats_url` | string | - | NATS URL for the keyvalue plugin. Overrides `data_nats_url` for keyvalue only |
@@ -223,6 +225,48 @@ Volume mounts for filesystem access from within the Wasm component.
 |-------|------|-------------|
 | `host_path` | string | Path on the host filesystem |
 | `guest_path` | string | Path as seen from within the Wasm component |
+
+##### `dev.secrets[]`
+
+A component that will run against a credential-brokering host does not hold its API tokens: it sends a *placeholder* and the host swaps in the real value on the way out. `dev.secrets` reproduces that locally (since 2.13.0), so the component can be written the way it will be deployed and no real credential is ever inside the sandbox.
+
+Each entry puts a placeholder in one of the component's environment variables and tells `wash dev` where the value lives and where it may be sent:
+
+```yaml
+dev:
+  secrets:
+    - env: API_TOKEN
+      fromFile: .secrets/acme-token
+      destinations:
+        - https://api.acme.example
+      routes:
+        - GET /v1
+```
+
+The component reads `API_TOKEN` and sends it as a bearer token as usual; what it actually sends is the placeholder, and only a request to `https://api.acme.example` with a `GET` under `/v1` gets the real token written in. Anything else — another host, another method, another path — goes out with the placeholder, which is the point: a leak carries nothing.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `env` | string | The component environment variable that receives the placeholder. Required, and unique across entries |
+| `fromEnv` | string | A variable in the `wash dev` process's own environment holding the value, read once at session start. Exactly one of `fromEnv` and `fromFile` |
+| `fromFile` | string | A file holding the value. A relative path resolves against the project directory and must stay inside it; an absolute path, or one starting `~/`, may point anywhere the `wash dev` process can read. Read at start and re-read every second, so it can rotate in place. Must be a regular file of at most 64 KiB, mode `0600` or `0400` on Unix; trailing whitespace is dropped. A failed refresh revokes the value, and a stalled one expires the last good read after five seconds. A `dev.volumes` entry cannot expose this path |
+| `destinations` | array | Exact hosts the secret may be sent to, each with a port defaulting to 443: `https://api.github.com`, `api.github.com`, or `api.example.com:8443`. The `https://` prefix is optional, but any other scheme is refused, as are paths and wildcards. Host **and** port must match, so a dev service on `:8443` needs the port written out. Required |
+| `header` | string | The header whose whole value is the placeholder. With neither `header` nor `query`, or with `header: authorization` in any case, the placeholder is a bearer token in `authorization` |
+| `query` | string | The query parameter whose whole value is the placeholder. Mutually exclusive with `header` |
+| `routes` | array | Routes it may be sent on, as `/path` or `METHOD /path`. Empty allows any route |
+| `placeholderPrefix` | string | Prepended to the placeholder, for SDKs that validate a key's shape before sending it |
+
+A route may name only `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS`, compared case-sensitively. An extension method such as `PROPFIND` cannot be named in `dev.secrets` at all, and `TRACE`, `CONNECT`, `TRACK` and `DEBUG` are always refused. Requests that carry no placeholder are not subject to any of this.
+
+Two more constraints will stop a session rather than warn: the secret's value must be at least 16 bytes, and `env` must not collide with a variable the workload or a component already sets.
+
+:::warning[`dev.*` keys are snake_case, `dev.secrets[]` fields are camelCase]
+The `dev` section takes snake_case keys (`tls_ca_path`, `tls_reload_interval`), while fields inside a `dev.secrets[]` entry are camelCase (`fromFile`, `placeholderPrefix`), with snake_case accepted as an alias. The `dev` section does not reject unknown keys, so a camelCase slip like `dev.tlsCaPath` is silently ignored rather than reported.
+:::
+
+:::note[A dev session has one caller]
+Every component and service in the session may send every secret — `wash dev` scopes a secret by destination and route only, not by component. A deployed host scopes by workload as well.
+:::
 
 #### `dev` example
 
