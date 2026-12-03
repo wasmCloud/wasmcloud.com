@@ -59,13 +59,6 @@ function siteBaseUrl() {
   if (process.env.NODE_ENV === 'development') {
     return 'http://localhost:3000';
   }
-  if (
-    process.env.NETLIFY &&
-    process.env.CONTEXT === 'deploy-preview' &&
-    process.env.DEPLOY_PRIME_URL
-  ) {
-    return process.env.DEPLOY_PRIME_URL;
-  }
   return 'https://wasmcloud.com';
 }
 
@@ -109,7 +102,8 @@ const config = (async (): Promise<Config> => {
         {
           blog: {
             blogTitle: 'Blog',
-            blogDescription: 'The latest wasmCloud news, updates, and announcements.',
+            blogDescription:
+              'wasmCloud release notes, engineering deep dives, and project news on running WebAssembly components across Kubernetes, cloud, and edge.',
             blogSidebarCount: 0,
             beforeDefaultRehypePlugins: [rehypeShikiPlugin],
             rehypePlugins: [rehypeNameToId],
@@ -331,7 +325,8 @@ const config = (async (): Promise<Config> => {
           showReadingTime: false,
           editUrl: 'https://github.com/wasmCloud/wasmcloud.com-dev/edit/main/',
           blogTitle: 'Community Calls',
-          blogDescription: 'Weekly wasmCloud Wednesday agendas, notes, and recordings.',
+          blogDescription:
+            'Agendas, notes, recordings, and transcripts from wasmCloud Wednesday, the weekly community call for WebAssembly component and wasmCloud contributors.',
           blogSidebarCount: 'ALL',
           blogSidebarTitle: 'Past Meetings',
           beforeDefaultRehypePlugins: [rehypeShikiPlugin],
@@ -456,7 +451,7 @@ const config = (async (): Promise<Config> => {
               },
               {
                 label: 'Calendar & wasmCloud Wednesdays',
-                href: 'https://calendar.google.com/calendar/u/0/embed?src=c_6cm5hud8evuns4pe5ggu3h9qrs@group.calendar.google.com',
+                href: 'https://zoom-lfx.platform.linuxfoundation.org/meetings/wasmcloud',
               },
               {
                 label: 'Community Meeting Notes',
@@ -575,18 +570,24 @@ const config = (async (): Promise<Config> => {
           inLanguage: 'en-US',
           // M1 — enables Google sitelinks searchbox in brand-search results.
           // Targets the Algolia DocSearch route which docusaurus serves at /search.
-          // The URL is derived from siteBaseUrl() so deploy previews on
-          // Netlify and local dev resolve to their own search endpoint rather
-          // than silently posting against production.
+          // The URL is derived from siteBaseUrl() so local dev resolves to its
+          // own search endpoint rather than silently posting against
+          // production.
           potentialAction: {
             '@type': 'SearchAction',
             target: {
               '@type': 'EntryPoint',
-              urlTemplate: `${siteBaseUrl()}/search?q={search_term_string}`,
+              urlTemplate: `${siteBaseUrl()}/search/?q={search_term_string}`,
             },
             'query-input': 'required name=search_term_string',
           },
         }),
+      },
+      // iOS home-screen / Safari icon (static/apple-touch-icon.png, 180x180,
+      // opaque). iOS also probes /apple-touch-icon.png directly.
+      {
+        tagName: 'link',
+        attributes: { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' },
       },
       // Google Fonts: skipped in the offline build so air-gapped browsers do
       // not request fonts.googleapis.com / fonts.gstatic.com. Falls back to

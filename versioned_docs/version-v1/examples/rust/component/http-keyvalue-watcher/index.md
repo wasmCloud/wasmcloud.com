@@ -28,7 +28,7 @@ This component demonstrates a Wasm-based system for monitoring and reacting to k
 ## Prerequisites
 
 - `cargo` 1.75
-- [`wash`](https://wasmcloud.com/docs/installation/) 0.37.0
+- [`wash`](/docs/v1/installation/) 0.37.0
 
 ## Building
 
@@ -105,4 +105,4 @@ fn on_delete(bucket: bindings::wasi::keyvalue::store::Bucket, key: String) {
 
 ## Adding Capabilities
 
-To learn how to extend this example with additional capabilities, see the [Adding Capabilities](https://wasmcloud.com/docs/v1/tour/adding-capabilities/?lang=rust) section of the wasmCloud documentation.
+To learn how to extend this example with additional capabilities, see the [Adding Capabilities](https://wasmcloud.com/docs/v1/tour/add-features/?lang=rust) section of the wasmCloud documentation.

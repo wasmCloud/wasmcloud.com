@@ -26,7 +26,7 @@ response. Its purpose is to show how you can use `wasi:http/outgoing-handler` in
 ## Prerequisites
 
 - `cargo` 1.75
-- [`wash`](https://wasmcloud.com/docs/installation/) 0.27.0
+- [`wash`](/docs/v1/installation/) 0.27.0
 - `wasmtime` >=25.0.0 (if running with wasmtime)
 
 ## Building
@@ -59,5 +59,5 @@ curl http://127.0.0.1:8000
 ## Adding Capabilities
 
 To learn how to extend this example with additional capabilities, see the [Adding
-Capabilities](https://wasmcloud.com/docs/v1/tour/adding-capabilities/?lang=rust) section of the
+Capabilities](https://wasmcloud.com/docs/v1/tour/add-features/?lang=rust) section of the
 wasmCloud documentation.

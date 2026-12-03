@@ -24,6 +24,10 @@ platforms: [wasmCloud, Kubernetes, wash]
 
 This page is the complete reference for the configuration keys each built-in host interface reads, as of wasmCloud 2.11.0. For the structure of the `hostInterfaces` field itself (`namespace`, `package`, `interfaces`, `version`, `config`, `name`, and multi-backend binding), see [Host Interfaces in the CRD guide](./crds.mdx#host-interfaces).
 
+:::info[Discussed on the community call]
+Jeremy Fleitz demoed `wasmcloud:nats@0.1.0` workload manifests that keep connection details and subject grants in the host's plugin configuration, and Eric Gregory introduced this reference as the Doc of the Week, on the [September 2, 2026 wasmCloud community call](/community/2026-09-02-community-meeting/). Read the [transcript](/community/2026-09-02-community-meeting-transcript/) or [watch the discussion from 5:30](https://youtu.be/e6tCo9WEbGo?t=330).
+:::
+
 ## How configuration reaches an interface
 
 Each `hostInterfaces` entry carries a string-to-string config map assembled from up to three sources, later sources winning on key conflicts:
@@ -128,7 +132,7 @@ Serves `wasi:http/incoming-handler` (components) and `wasi:http/handler` (servic
 | Key | Description |
 | --- | --- |
 | `host` | Routing hostname for the workload, matched against the request's `Host` header. Required on Kubernetes. Must be a bare RFC 1123 hostname without a port; matching ignores ports on both sides. Multiple workloads registered under the same hostname are load balanced per request. |
-| `host-aliases` | Comma-separated additional hostnames. Invalid entries are dropped silently. When `spec.kubernetes.service` is set, the operator replaces this key with the Service's in-cluster names (`<svc>.<ns>`, `<svc>.<ns>.svc`), so user-supplied aliases do not survive alongside a Service. |
+| `host-aliases` | Comma-separated additional hostnames. Invalid entries are dropped silently. When `spec.kubernetes.service` is set, the operator appends the Service's in-cluster names (`<svc>.<ns>`, `<svc>.<ns>.svc`) to the aliases declared here, dropping blanks and repeats (since 2.12.1). Earlier operators wrote over this key instead, so a Service left the workload's own aliases unrouted. The operator injects them for an entry listing either `incoming-handler` or `handler`; before 2.12.1 it injected only for `incoming-handler`, so a workload exporting the WASI P3 `handler` turned away requests addressed to its Service DNS names. |
 | `localRoute` | Hostnames this workload serves for callers on the same host, comma-separated, as `host` or `host/path` (since 2.10.0). An invalid entry fails the workload at start. |
 
 There is no `address` key: the listen address and port are host-level settings ([`runtime.hostGroups[].http.port`](./operator-manual/helm-values.mdx#runtimehostgroupshttpport) in Helm values, `dev.address` in [wash configuration](../wash/config.mdx)). Under `wash dev`, routing ignores hostnames entirely and sends every request to the current dev workload. The host normalizes scheme and authority before dispatch (since 2.10.0): a guest behind a TLS listener sees `https`, and a request with an invalid `Host` header is rejected with `400` before it reaches a component.

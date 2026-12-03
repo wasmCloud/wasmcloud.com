@@ -7,7 +7,9 @@
 #   docker build -t wasmcloud-docs:test .
 
 # --- Stage 1: build the static site -------------------------------------------
-FROM node:24-alpine AS build
+# Built once on the build platform: the output is static files, the same for
+# every target platform, so a multi-platform build needs no emulation.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 
 WORKDIR /repo
 

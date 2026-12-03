@@ -31,7 +31,7 @@ The application...
 
 [wasi-http]: https://github.com/WebAssembly/wasi-http
 [httpserver-provider]: https://github.com/wasmCloud/wasmCloud/tree/main/crates/provider-http-server
-[wasmCloud]: https://wasmcloud.com/docs/v1/intro
+[wasmCloud]: https://wasmcloud.com/docs/v1/intro/
 [tinygo]: https://tinygo.org/getting-started/install/
 [wash]:  https://wasmcloud.com/docs/v1/ecosystem/wash/
 [wasm-tools]: https://github.com/bytecodealliance/wasm-tools#installation
@@ -49,7 +49,7 @@ Before starting, ensure that you have the following installed in addition to the
 
 - [`tinygo`](https://tinygo.org/getting-started/install/) for compiling Go (always use the latest version)
 - [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools#installation) for Go bindings
-- [wasmCloud Shell (`wash`)](https://wasmcloud.com/docs/installation/) for building and running the components and wasmCloud environment
+- [wasmCloud Shell (`wash`)](/docs/v1/installation/) for building and running the components and wasmCloud environment
 
 ## 👟 Run the example
 
@@ -237,6 +237,6 @@ pgrep -la ghcr_io
 
 ## 📖 Further reading
 
-To learn how to extend this example with additional capabilities, see the [Adding Capabilities](https://wasmcloud.com/docs/v1/tour/adding-capabilities/?lang=rust) section of the wasmCloud documentation.
+To learn how to extend this example with additional capabilities, see the [Adding Capabilities](https://wasmcloud.com/docs/v1/tour/add-features/?lang=rust) section of the wasmCloud documentation.
 
 For more on building components, see the [Component Developer Guide](https://wasmcloud.com/docs/v1/developer/components/) in the wasmCloud documentation. 

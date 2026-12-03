@@ -39,8 +39,10 @@ local setup, the style guide, MDX conventions and diagram assets in detail. In s
    `.vale.ini`.
 4. Sign off every commit with `git commit -s` to certify the
    [Developer Certificate of Origin](https://developercertificate.org/).
-5. Open a pull request against `main`. CI builds the site and validates its structured data, and
-   Netlify posts a deploy preview.
+5. Open a pull request against `main`. CI builds the site and validates its structured data.
+   For a branch in this repository it also uploads a Cloudflare preview version, whose URL is
+   in the [deploy workflow's](.github/workflows/deploy-cloudflare.yml) job log. A pull request
+   from a fork gets the build and a dry run of the deploy, but no preview.
 
 [`@wasmCloud/docs-maintainers`](MAINTAINERS.md) review every change, as set in
 [`CODEOWNERS`](.github/CODEOWNERS).
