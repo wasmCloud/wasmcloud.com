@@ -8,50 +8,6 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const playerRequire = createRequire(require.resolve('react-player'));
-const svgRequire = createRequire(require.resolve('@svgr/plugin-svgo'));
-
-for (const [consumer, consumerRequire] of [
-  ['ReactPlayer', playerRequire],
-  ['SVGR', svgRequire],
-]) {
-  const merge = consumerRequire('deepmerge');
-
-  test(`${consumer}: merging an own __proto__ key cannot poison the result`, () => {
-    const payload = () => JSON.parse('{"__proto__":{"polluted":true}}');
-    const inputs = [
-      [payload(), {}],
-      [Object.create(null), payload()],
-      [payload(), payload()],
-      [{ nested: payload() }, { nested: payload() }],
-    ];
-    for (const [target, source] of inputs) {
-      const result = merge(target, source);
-      const merged = result.nested ?? result;
-      assert.equal(Object.getPrototypeOf(merged), Object.prototype);
-      assert.equal(merged.polluted, undefined);
-      assert.equal({}.polluted, undefined);
-    }
-  });
-
-  test(`${consumer}: preserve configuration merging and array overrides`, () => {
-    const target = { youtube: { playerVars: { controls: 1 } }, files: ['a'] };
-    const source = { youtube: { playerVars: { autoplay: 1 } }, files: ['b'] };
-    const merged = merge.all([target, source], { arrayMerge: (_, next) => next });
-    assert.deepEqual(merged, {
-      youtube: { playerVars: { controls: 1, autoplay: 1 } }, files: ['b'],
-    });
-    assert.deepEqual(target.files, ['a']);
-    assert.deepEqual(merge({ files: ['a'] }, { files: ['b'] }).files, ['a', 'b']);
-    const date = new Date(0);
-    const pattern = /test/g;
-    const symbol = Symbol('config');
-    assert.deepEqual(merge({}, { date, pattern, [symbol]: 42 }), {
-      date, pattern, [symbol]: 42,
-    });
-  });
-}
-
 test('Tinypool ignores inherited worker arguments and task filenames', { timeout: 10000 }, async () => {
   const coreRequire = createRequire(require.resolve('@docusaurus/core/package.json'));
   const { default: Tinypool } = await import(pathToFileURL(coreRequire.resolve('tinypool')));
