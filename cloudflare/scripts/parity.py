@@ -1,21 +1,21 @@
 """Compare two deployments of wasmcloud.com, URL by URL.
 
-The Cloudflare Worker copy at next.wasmcloud.com is only allowed to take
-production's place when this reports zero unexplained differences from the
-Netlify site at wasmcloud.com. smoke.py asks "does this deploy serve what its
-rules say"; this asks "does that deploy answer exactly like this one".
+Written to gate the move from Netlify to the Cloudflare Worker (2026-11-19);
+now it compares a test copy of the Worker with production. smoke.py asks
+"does this deploy serve what its rules say"; this asks "does that deploy
+answer exactly like this one".
 
 URL set (deduplicated, compared by path on both origins):
 
   fixed     a short list of paths that have each broken something once
-  rules     every redirect source in netlify.toml, with splats filled in
+  rules     every redirect source in routes.toml, with splats filled in
   build     every file in the build the Worker serves (build/assets)
   sitemaps  every wasmcloud.com URL in every sitemap production serves
   extra     --extra-urls FILE, one URL or path per line (the Ahrefs export)
 
 For each URL, with redirects not followed and a desktop Chrome user agent:
-status, Location, Content-Type, Cache-Control, every header netlify.toml and
-static/_headers set, and a hash of the body. Then the checks only the Worker
+status, Location, Content-Type, Cache-Control, every header routes.toml
+sets, and a hash of the body. Then the checks only the Worker
 has to pass: Markdown for AI agents, untouched HTML for search crawlers,
 noindex on the test host and never on production, and time to first byte.
 
@@ -30,9 +30,8 @@ Usage:
     python3 scripts/parity.py --baseline build/parity-baseline.json
 
 --save records production's answers. --baseline compares the live --prod
-origin against such a file instead of against a second host: that is the rerun
-after cutover, when wasmcloud.com *is* the Worker and there is no
-Netlify-served hostname left to compare with.
+origin against such a file instead of against a second host: for example
+before and after a change that is deployed straight to production.
 
 Differences that are understood and accepted go in scripts/parity-allow.txt
 with a reason; they are reported as explained and do not fail the run.
@@ -104,9 +103,9 @@ ROWS_PER_CHECK = 40
 # --------------------------------------------------------------------------
 # fetching
 # --------------------------------------------------------------------------
-# The site is built twice: by Netlify for production and by GitHub Actions (or
-# a laptop) for the Worker. The two builds render the same page but are not
-# byte-identical, and the two hosts each add one thing to the HTML. These are
+# The two origins serve separate builds of the site (CI for production, CI or
+# a laptop for the test copy). The two builds render the same page but are not
+# byte-identical, and the Worker adds one thing to the HTML. These are
 # blanked on both sides before hashing, and nothing wider, so everything else
 # in the page (text, links, metadata, structured data) is compared exactly.
 BUILD_NOISE = [
@@ -120,8 +119,6 @@ BUILD_NOISE = [
     # react-hubspot-form numbers its containers in render order, which a
     # parallel build does not fix (reactHubspotForm0 on one, 3 on the other).
     (re.compile(rb"reactHubspotForm\d+"), rb"reactHubspotFormN"),
-    # Netlify injects its Real User Metrics script after </body>.
-    (re.compile(rb'<script async id="netlify-rum-container"[^>]*></script>\s*'), rb""),
     # scripts/html2md.py adds the pointer to a page's Markdown twin.
     (re.compile(rb'<link rel="alternate" type="text/markdown" href="[^"]*">'), rb""),
 ]
@@ -293,7 +290,7 @@ def generated():
 
 
 def header_names():
-    """Every header netlify.toml and static/_headers set, lower-cased.
+    """Every header routes.toml sets, lower-cased.
     Content-Type and Cache-Control are compared on their own."""
     names = {n.lower() for block in generated()["headers"] for n, _ in block["headers"]}
     return sorted(names - {"cache-control", "content-type"})
@@ -396,8 +393,9 @@ def build_urls(args):
              # Repeated and trailing slashes.
              "//docs//overview/", "//docs//overview", "//robots.txt", "//install",
              "/install/", "/install//", "/robots.txt/", "/sitemap.xml/",
-             # The Netlify files themselves, and the Markdown twins' folder.
-             "/_redirects", "/_headers", "/netlify.toml", "/_md/index.md",
+             # The asset layer's config file names, which must never be
+             # served, and the Markdown twins' folder.
+             "/_redirects", "/_headers", "/_md/index.md",
              "/.well-known/security.txt"] + NOT_FOUND
     add("fixed", fixed)
 
@@ -469,14 +467,10 @@ def compare(path, p, t):
         out.append(("location", p["location"], t["location"]))
     if p["cache-control"] != t["cache-control"]:
         out.append(("cache-control", p["cache-control"], t["cache-control"]))
+    for name, v in p["headers"].items():
+        if v != t["headers"].get(name, ""):
+            out.append((f"header {name}", v, t["headers"].get(name, "")))
     if p["status"] not in REDIRECTS:
-        # Not on redirects: Netlify's edge attaches the _headers rules to a
-        # 3xx on some requests and not others (a HEAD has them, the GET beside
-        # it often does not), so production disagrees with itself there, and
-        # no browser applies a framing or sniffing policy to a redirect.
-        for name, v in p["headers"].items():
-            if v != t["headers"].get(name, ""):
-                out.append((f"header {name}", v, t["headers"].get(name, "")))
         # A redirect's body is boilerplate nobody reads, and its type with it.
         if p["content-type"] != t["content-type"]:
             out.append(("content-type", p["content-type"], t["content-type"]))
@@ -826,7 +820,7 @@ def main():
                     help="also write every difference, explained or not, as JSON")
     ap.add_argument("--skip-test-host-checks", action="store_true",
                     help="skip the Markdown, crawler, noindex and speed checks "
-                         "(for comparing two hosts that are both Netlify)")
+                         "(for comparing two hosts neither of which is a test copy)")
     args = ap.parse_args()
     args.prod, args.test = args.prod.rstrip("/"), args.test.rstrip("/")
     args.workers = max(1, min(args.workers, 8))  # production is on the other end

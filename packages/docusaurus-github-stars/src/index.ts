@@ -20,7 +20,7 @@ export default async function githubStars(
       }
       const [owner, repo] = options.preloadRepo.split('/');
       // Authenticate when a token is available: anonymous requests share a
-      // 60/hour limit per IP, which CI and Netlify build machines exhaust.
+      // 60/hour limit per IP, which CI build machines exhaust.
       const octokit = new Octokit({ auth: process.env.GITHUB_TOKEN });
       try {
         const response = await octokit.repos.get({ owner, repo });

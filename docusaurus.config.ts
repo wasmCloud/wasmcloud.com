@@ -59,13 +59,6 @@ function siteBaseUrl() {
   if (process.env.NODE_ENV === 'development') {
     return 'http://localhost:3000';
   }
-  if (
-    process.env.NETLIFY &&
-    process.env.CONTEXT === 'deploy-preview' &&
-    process.env.DEPLOY_PRIME_URL
-  ) {
-    return process.env.DEPLOY_PRIME_URL;
-  }
   return 'https://wasmcloud.com';
 }
 
@@ -577,9 +570,9 @@ const config = (async (): Promise<Config> => {
           inLanguage: 'en-US',
           // M1 — enables Google sitelinks searchbox in brand-search results.
           // Targets the Algolia DocSearch route which docusaurus serves at /search.
-          // The URL is derived from siteBaseUrl() so deploy previews on
-          // Netlify and local dev resolve to their own search endpoint rather
-          // than silently posting against production.
+          // The URL is derived from siteBaseUrl() so local dev resolves to its
+          // own search endpoint rather than silently posting against
+          // production.
           potentialAction: {
             '@type': 'SearchAction',
             target: {
