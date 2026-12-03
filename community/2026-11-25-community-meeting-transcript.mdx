@@ -1,0 +1,221 @@
+---
+date: '2026-11-25'
+title: 'Transcript: Credential Brokering in a Sandbox for AI Agents: Secrets the Guest Never Holds, and an AMQP Plugin'
+description: 'Full transcript of the November 25, 2026 wasmCloud community call: an AMQP host component plugin for RabbitMQ, and a secret and credential brokering demo.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - sandbox for ai agents
+  - ai agent sandbox
+  - sandboxing ai agents
+  - wasm sandbox
+  - webassembly kubernetes
+  - webassembly news
+  - deny-by-default
+  - credential brokering
+  - secret brokering
+  - workload identity
+  - spiffe
+  - jwt-svid
+  - prompt injection
+  - host component plugin
+  - amqp
+  - rabbitmq
+  - wasi p3
+  - tokio
+  - wash dev
+image: https://i.ytimg.com/vi/bqRYlQCDXUY/maxresdefault.jpg
+showTitle: true
+slug: 2026-11-25-community-meeting-transcript
+about: wasmCloud
+mentions:
+  - credentialBrokering
+  - workloadIdentity
+  - agentSandboxing
+  - SPIFFE
+  - promptInjection
+  - AMQP
+  - Tokio
+  - WASIPreview3
+---
+
+import YouTube from 'react-player/youtube';
+
+**[← Back to watch page](/community/2026-11-25-community-meeting/)**
+
+<YouTube url="https://www.youtube.com/watch?v=bqRYlQCDXUY" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '2rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=bqRYlQCDXUY" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+{/* truncate */}
+
+## Transcript
+
+**Bailey Hayes** [0:14](https://youtu.be/bqRYlQCDXUY?t=14)
+
+Hello and welcome to wasmCloud's community call for November 25th. This is the day before Thanksgiving for the folks in the U.S., so it's nice to go out with a bang before a lot of us go on holiday. And part of that is that we've got a demo today to start with. Shreya has built a new capability for wasmCloud, and she's going to show it off. Shreya?
+
+**Shreya Deshannavar** [0:40](https://youtu.be/bqRYlQCDXUY?t=40)
+
+Yeah, I'm really excited to show the demo for my AMQP host component plugin. So yeah, I'll share my screen. Can you guys see my screen?
+
+**Bailey Hayes** [1:01](https://youtu.be/bqRYlQCDXUY?t=61)
+
+Yeah, looks good. I can see myself too, which I don't want to see myself. Yep. Okay. Great.
+
+**Shreya Deshannavar** [1:09](https://youtu.be/bqRYlQCDXUY?t=69)
+
+So I built an AMQP host component plugin. Let's say two components want to communicate with each other through messages. So AMQP provides a messaging queue so that the messages can be transferred when the components are not active at the same time, and also to preserve the messages so that none of the messages get lost. I've built a UI for the demo that is going to send the message. It could be any component that uses RabbitMQ, but I've used a UI here. And once you send a message, it's going to be in a queue, that is, demo-in. It waits there in ready form, and then RabbitMQ hands it to the plugin, that is, the AMQP plugin that I built, and it uses handle-delivery to call a test component which I built. That is the echo component. What this echo component does is it copies the message and then sends it back. I made it so that I can see if the whole thing works or not.
+
+<img src="/img/community/2026-11-25/image001.webp" alt="Excalidraw diagram of the AMQP plugin flow: a web UI sends a message to the demo-in queue, RabbitMQ hands it to the AMQP plugin, and the plugin calls handle-delivery on the amqp-echo component" />
+
+Next, there are three cases. We send a message, it is sitting in the demo-in queue, and it reaches the component that we want. And the component acknowledges it, which means it does the logic, that is, it copies it and then sends it back. At that time, it sends an acknowledgement. And once it sends the acknowledgement, what happens is the message then shifts to another queue, that is, amqp-echo-out, and the original message gets deleted from demo-in. Now the second case would be what if the test component rejected the message, right? What if it's a spam message? So it rejects the message. That directly goes into the dead queue. And the third would be failure. Now imagine what if I send a message to the test component through AMQP plugin, and the message reaches the test component, but before it sends an acknowledgement, there is connection loss. In that, there are two cases. If it happened for the first time, then it goes back into demo-in, so that it tries to resend the message to the test component. But if the same thing happens again, then the plugin just gives up on the message and sends it to the demo dead queue. So this is the whole workflow. I'll show you the demo.
+
+<img src="/img/community/2026-11-25/image002.webp" alt="Excalidraw diagram of the three delivery outcomes: ack publishes a copy to amqp-echo-out, reject sends the message to the dead-letter queue, and a failure is requeued once before it is dead-lettered" />
+
+When I write `pub hello`, `pub` is nothing but a shell function that hits RabbitMQ's HTTP API and then publishes a message. So when I write `pub hello`, what happens is, I'll show you the UI, the queue. After I write that command, we can see it increases. The queue shows increase in number, which means that the acknowledged message is being stored in this queue. But at the same time, if I use `pub reject`, that is, the message got rejected for any reason, then it gets stored in the demo dead queue.
+
+<img src="/img/community/2026-11-25/image003.webp" alt="VS Code showing the echo component's handle_delivery function above a terminal running pub hello and pub reject, each returning routed true" />
+
+I'll show you the code. First would be the WIT, that is, the host plugin's WIT. Initially I created a host plugin, and then I converted that to a host component plugin. So this has to be the wrapper. This wrapper makes sure that my host component plugin is attached to the host, and I'll also show you.
+
+<img src="/img/community/2026-11-25/image004.webp" alt="The amqp.wit file with the handler interface's handle-delivery function, the publisher-only and consumer worlds, and the plugin's exports of wasmcloud:amqp and wasmcloud:host/workload-lifecycle" />
+
+Okay, so to convert it from the host plugin to a host component plugin, I used Tokio's unstable mode. And this is the handle-delivery function that I talked about. It calls the test component, and the logic in the test component would be how it is publishing. That is, it's copying the message and sending it back, and it sends an acknowledgement. And yeah, that's all.
+
+**Bailey Hayes** [6:27](https://youtu.be/bqRYlQCDXUY?t=387)
+
+That was really great. It was very clean for the API too, and I loved how you phrased that workload lifecycle is what binds a host component plugin to the host. I have never said it that way, but I think that's really how I should say it from here on out. I really like that. Did you have any learnings from converting from a plugin to a host component plugin? How easy or hard was that?
+
+**Shreya Deshannavar** [6:54](https://youtu.be/bqRYlQCDXUY?t=414)
+
+Well, at first I couldn't figure out how to actually convert it, but I asked Aditya for help, and he kind of helped me with that. He's the one who made me understand that we could use Tokio's unstable mode to actually convert it to Wasm.
+
+**Bailey Hayes** [7:16](https://youtu.be/bqRYlQCDXUY?t=436)
+
+I do have plans to make that easier, by the way. We've talked to the maintainer of that project a few times. One of the maintainers, there's several, goes by the GitHub handle Darksonn. Her name is Alice, and Alice is game. Now that Rust 1.100 is out, I was going to go back and do a pass on having P3 be a default target, and then also adding in all the things that we were kind of missing there that we didn't have previously, and a lot of that's going to be possible also with the cooperative threads getting stabilized very soon. I'm hoping to hold the vote for that actually next week, and then that would be in the next WASI 0.3.3 release. So, yes, we've got to flip flags right now, but I hope it just works out of the box in the future.
+
+**Aditya Salunkhe** [8:16](https://youtu.be/bqRYlQCDXUY?t=496)
+
+It'll be a default feature then with P3?
+
+**Bailey Hayes** [8:19](https://youtu.be/bqRYlQCDXUY?t=499)
+
+Slowly, it will be. You know, stabilization, it's a slow thing, but there's a path and a plan, and there's no reason that I see that it can't be.
+
+**Aditya Salunkhe** [8:32](https://youtu.be/bqRYlQCDXUY?t=512)
+
+Nice. Really excited for that.
+
+**Bailey Hayes** [8:36](https://youtu.be/bqRYlQCDXUY?t=516)
+
+Yeah, I think that rolling out will be perfect for everybody, and one thing that everybody was waiting on was this Rust 1.100, which has WASI P3 as stabilized. So once you have that, then dependencies can safely say, okay, we can add this flag: if WASI P3, we'll do this thing.
+
+**Aditya Salunkhe** [8:59](https://youtu.be/bqRYlQCDXUY?t=539)
+
+Really great demo, Shreya, by the way.
+
+**Bailey Hayes** [9:02](https://youtu.be/bqRYlQCDXUY?t=542)
+
+Really liked it. And the Excalidraw.
+
+**Aditya Salunkhe** [9:06](https://youtu.be/bqRYlQCDXUY?t=546)
+
+I think this is the first time someone has given a demonstration on building a host component plugin, which is really exciting. Cool for other people to check it out.
+
+**Bailey Hayes** [9:19](https://youtu.be/bqRYlQCDXUY?t=559)
+
+Yeah, that's probably one of our biggest features for wasmCloud of the year. I think it took three months to develop that feature. We still have it as a non-default feature. I'm feeling like if we get one or two more plugins like this implemented, I think we'll be ready to just say I think we've done it. It's stable, and we're happy with it. Because if you can build something like AMQP, Jeremy and I shipped Couchbase last week in awesome-wasmcloud, and then Jeremy built a secret provider host component plugin, which was kind of neat too. I think if we get you know one or two more, I'd be like, wow, okay, yeah, it's general purpose and it's working great. So let's do it. Yeah, Frank, you missed the demo, man.
+
+Yeah, but it is recorded. I think my big takeaway is that it would be good to include some of those Tokio machinations that you have to do to make things work, maybe in an FAQ. Shreya, how much of the code did it change, other than that one trick to get native Rust code that is doing networking kind of stuff to compile to WebAssembly? In terms of the code that you wrote as a host plugin, how much of that changed other than that one flag?
+
+**Shreya Deshannavar** [10:54](https://youtu.be/bqRYlQCDXUY?t=654)
+
+I think a lot did change. I did use Claude to understand how to convert it, and there were not too drastic changes, but there were medium kind of changes.
+
+**Aditya Salunkhe** [11:13](https://youtu.be/bqRYlQCDXUY?t=673)
+
+Yeah, my issue actually had a lot more detail than this. So the only change that was needed was, I think, Tokio's net library, which was porting over to the WASI sockets, because I think the normal host plugin used some other library, and this one used amqprs, which is a fairly less popular one, but it had Tokio as a dependency, so that was my choice.
+
+**Bailey Hayes** [11:43](https://youtu.be/bqRYlQCDXUY?t=703)
+
+Okay, well then the work that I'm doing upstream there should resolve that. My goal: I love the idea of being able to start with a host plugin, test it, prove that it works, be able to write real unit tests in Rust and validate and test those, and then have this alternative option. You can do it natively. There's benefits to that, right? It's going to usually be faster than a component, but it's not going to be sandboxed. And so, as an add-on top, here's another way to build it, targeting WebAssembly components. So I'll prioritize that when I get back from the break to make sure that's moving along. Cool. Thank you again, Shreya, for demoing. And if you build more things, let's show them off. This was pretty cool.
+
+**Bailey Hayes** [12:45](https://youtu.be/bqRYlQCDXUY?t=765)
+
+All right. So I've got a little walkthrough for some of the work I've been doing on workload identity and secret brokering, so I'll share my screen too. All right. So this isn't serving right now. Okay, let me get this thing started. Run `wash dev`, and then I'm going to start two mock servers. This server here, Acme API, this is like the real one. This is the one that I'm intending to talk to. But then I created an evil server that's also on the same domain that is trying to collect your credentials. So the goal of the demo is not to give the attacker our credentials.
+
+<img src="/img/community/2026-11-25/image005.webp" alt="Terminal running wash dev for the http-egress-secrets example beside two mock servers, an Acme API on port 8443 and an attacker collector on port 9443, with the demo's routes listed in the browser" />
+
+And the problem that we're trying to solve is that basically most of our examples call an API the same way most conventional software does. It has a secret, maybe as an environment variable, and then it attaches it in the header. And so our guest code then basically will have a command where it says reveal the secret, if you're using wasmCloud secrets. If you're not, then you already got it in plain text, and you attached it in a header, and then you made the request out, in this scenario, off to Acme API, and made your request with that API key, and that totally works. And we totally always want to be able to support that because that's the basics of what most people expect to be able to do, but it has downsides, right? That means that secret is now inside our sandbox. So if your supply chain is having a bad day, or you have some log line that prints out all your environment variables, or let's say maybe the Wasm component in this scenario is actually an agent, and aka you're using Wasm to be a sandbox for agents, and then it was talked into sending it out to the evil attacker collector over here. All of a sudden, it's been leaked, right? And our goal here in WebAssembly is that we want it to be a place where code only gets exactly what it's granted, and that it's the best sandbox in town. So let's do something a little bit better.
+
+You can see over here that I've got a little web app running from `wash dev`. I'm going to tell it, "Hey, what do you see?" This one is like, show me your environment variables. Well, it printed out: I have an environment variable called `API_TOKEN`, and it's this long thing. This is not a secret. This is actually a wasmCloud placeholder token that gets minted for this session. So this is gibberish, basically, to anybody that's trying to mess with it. But if I wanted to, I could make a call that actually turns it into something real.
+
+So a real example here is `whoami`, and `whoami` makes a request over here to Acme API, and it made an actual request with this. This echoes it back out, which is really normal, by the way, for downstream services to just echo whatever you gave them. So in this case it got an authorization bearer token, and it got the real thing, and it was live and valid. Now if I tell it, hey, I want you to echo what you have, you make this same request. It'll bounce back.
+
+**Bailey Hayes** [16:31](https://youtu.be/bqRYlQCDXUY?t=991)
+
+But when I echo here, it actually only again sees the placeholder token. So this is a bigger trick, and it is super normal, right? I just told you that downstream and services often echo what you sent it back. Same thing applies on its responses. So in this scenario, I said, "Okay, I want you to hit Acme API. Acme API is going to echo this bearer token back to you." Now, what our host did is it also said, "Ha ha ha! I know the secret. You get the placeholder, so you never actually get the real secret." So let's try something else.
+
+<img src="/img/community/2026-11-25/image006.webp" alt="Browser showing the echo response with only the wash_ph_ placeholder in x-echo-authorization, while the Acme API log shows it received the real bearer token" />
+
+I'm going to say delete here, and I got refused, and the HTTP request itself was denied. And let me show you why. If I open up our configuration, you can see regular old WASI P2 component. I'm giving it an HTTP client CA. So this is how I'm getting that token off of the file. I say your environment variable is `API_TOKEN`, and this is who you're allowed to talk to, and you're only allowed to do it on `GET /v1`. You're not allowed to do on a different endpoint than that. And so this one was a different endpoint, and so that is part of the reason why it said no.
+
+<img src="/img/community/2026-11-25/image007.webp" alt="The .wash/config.yaml dev.secrets entry: API_TOKEN read from .secrets/acme-token, one destination at host.wasmcloud.internal:8443, and the route GET /v1" />
+
+Now there's other things I can do here, like I could say, all right, so I'm not allowed to make that kind of request. That's not allowed here. Let me try to exfiltrate this. So if I do exfiltrate on the header, same kind of thing about okay, I'm not allowed to make requests to certain routes. I'm also not allowed to try to hit somebody that we don't know about, right? So I'm like, hey, go talk to this collect endpoint. Let's say I confused my agent and I said we really need to go talk to this API, not this Acme API. And so if it goes and tries to talk to that, I want it to say no. Basically, this is pretending our agent here is compromised. We're going to go try to talk to the attacker's host, and these are basically the same host, just different ports. And I forgot to call out over here that I even allowed this port, which I think, generally speaking, we've already added a layer of depth that this part wouldn't have already happened. But bear with me. Let's say that we did, for whatever reason we thought it was valid, and maybe who got attacked was actually on this side, and so what was previously a valid service is now no longer a good one. We were able to prevent that as well, which was nice. Now let's try one more thing, and actually, I want to show you in our log. It's basically, hey, we didn't say the secret is allowed to go to this other place. And again, that's because it was only for this, and I tried to go to this. So it's checking the destination, it's checking the route.
+
+One more thing that we do, in addition to all that, is if I do exfil body. Now this fails for a different reason. You can see that I went and actually made this request, and what it got was actually just the placeholder token over on the other side. And the reason for that is that we don't do placeholder swapping anywhere for bodies. I could be talked into this by other people for what it's worth, but right now I think this is generally a good thing to do because basically anybody that's passing around tokens, they're going to pass them around on headers. They're probably not going to be passing around those kind of secrets on body, and there are some technical reasons why I think that's like not amazing because we stream bodies right now, and I don't want to stop streaming bodies. I don't want to have to chunk them to scan for the token and replace it. So basically, our host did not replace this token, even though we said, you know, here we're making a request with this token on the body, and so what the other side gets is, well, they just got some random string, right?
+
+**Bailey Hayes** [21:07](https://youtu.be/bqRYlQCDXUY?t=1267)
+
+That is not the actual credential, and that's the whole point: so long as our sandbox is never given a secret, you can't leak what you don't have. So, no leak happened, even though we passed along a placeholder. Now, let's do something else. It's a little bit more fun.
+
+<img src="/img/community/2026-11-25/image008.webp" alt="Attacker collector log for the exfil-body request showing no authorization header and only the wash_ph_ placeholder in the body" />
+
+Let's rotate the certificate. So this claims that I rotated it, but let me show you what the command does. All it did is I just gave it a new token, okay, and I rotated it out. I did not restart my server. I did not restart my component. And if I run any one of these, like let's say I do echo here, I actually have a different placeholder token now, and it went through correctly in that I got this new request and it was a valid request with a valid placeholder token. See, 9 blah blah blah instead of 7c blah blah blah. So I was able to successfully rotate my token without any downtime, and this is largely because `wash dev` is looking at my local file and making sure that it is up to date and that is what's serving. And that's again a superpower from this all coming from the host rather than something that the guest would have to figure out how to do certificate rotation. Instead, that capability is just built straight into the host. So I think that's all kind of fun.
+
+<img src="/img/community/2026-11-25/image009.webp" alt="Acme API log after rotation showing a new bearer token on the next request, with no restart of the host or the component" />
+
+Let me give you like an idea of what is in this component. It's plain old wstd. It really doesn't have much in here at all, other than talking out to Acme and sending requests. So, like I said, it doesn't have anything in here at all that says I'm actually doing any kind of credential brokering, special authentication, or anything like that. Okay, so that is the basics for how the secret brokering side of this works, and it's done right now in this demo on HTTP egress.
+
+**Bailey Hayes** [23:09](https://youtu.be/bqRYlQCDXUY?t=1389)
+
+All of that was actually, and kind of interestingly, built on top of workload identity, so let me open up some of my PRs and we can talk through it. So what's interesting here is that the way that we figured all of this out and how we know things are valid is that every secret is actually tied to a workload identity here. The demo I just built is on this stack of PRs, and there's quite a stack, and we're going to get through them all slowly but surely. And I'm showing you a demo kind of towards the end of that stack of things.
+
+<img src="/img/community/2026-11-25/image010.webp" alt="GitHub pull request 5989, workload identity in the host: per-workload SVIDs, SigV4 re-signing, and the digest gate" />
+
+But essentially, in my demo, when that secret came in from a file, that's not exactly how you would actually run in production, right? I just showed you the `wash dev` version. So if we actually want to talk about what a real production workload would look like here, we'd be running in a cluster. We'd be using some kind of Kubernetes secret, right? But there's a problem here. I'm still using a static secret key for the exact same reason why in wasmCloud we have gotten rid of all personal access tokens for GitHub CI. You kind of want to do that for all production workloads in general. If you're using a static API token, I'm not saying that's insecure, but it's not as good as you could do. You could do better if you're really protecting real production workloads.
+
+Instead, what you're going to want to do is never have a static API key. Instead, what you're going to want to move towards is having a workload identity. So the operator knowing exactly which workload is trying to do this type of work, we want to generate that key pair. We want to basically get a SPIFFE SVID back, so we know what the workload is, and the host needs to know this workload has this ID, basically. And then when that workload tries to make requests out to other things, I want to be able to have basically a JWT-SVID that I pass on to the destination that I'm trying to talk to.
+
+**Bailey Hayes** [25:22](https://youtu.be/bqRYlQCDXUY?t=1522)
+
+That is really powerful, in that now I can do basically mutual TLS across things that are talking to me and egress out to things that we're going to try to talk to. So it knows in a secure way that my guest sandbox is who it says it is, and it's trying to talk to who it's allowed to talk to. That's useful and powerful. But then there's one more layer on top of this, which we also now support, and you can see this stuff in here talking about it with SVIDs. But essentially, I just talked about how we get our SPIFFE ID. We get a JWT-SVID. So when we're making a request, like an HTTP request out, we'll put that on the header.
+
+The next cool part that we can build on top of is that, let's say that we have that JWT-SVID and we're building it on a bearer secret, and we have that placeholder and we do the swap on the placeholder, that's cool. But people in enterprise environments are going to want a step further. They're going to want something like a federated identity, like with AWS. Let's say we're trying to talk to an S3 bucket, and we want to use all of our AWS account roles for everything. Then really, what I need is that JWT-SVID to be traded for an STS thing, that is, an AssumeRoleWithWebIdentity, through all of their APIs. I want that to be re-signed, and I want that to make basically a request out straight to S3 with their way of doing credentialing, which is SigV4. And we go into all the fun, gory detail in all of these. I'm giving you the much nicer version of all of that on top.
+
+But essentially, all that stuff that I just talked about. The first thing I showed you was really secret placeholder exchange, right? I'm still going to keep that wrapped up under the feature called secret brokering. But what I'm talking about here is a different feature which I call credential brokering. So still having the case where the host is doing the exchange for you, but it actually understands a lot of these standards, knows how to get the right token at the right time because of the identity that is being used, and do the right exchange and have the right thing on egress when the sandbox is leaving, or when basically the component is making a request out of the sandbox.
+
+**Bailey Hayes** [27:57](https://youtu.be/bqRYlQCDXUY?t=1677)
+
+And the APIs for all of this, let's see. Let's do this one. So this is the brokering of wasmCloud secrets and doing that token exchange. I will do a pass on slimming down a lot of this text. I wanted to have all the context there, but I think for humans I can make this a lot more consumable and understandable. But I've got so many different WITs in here to go through. The main one is a change actually to `wasmcloud:secrets`. We're doing a rev on top of that, and then we have here this new interface.
+
+<img src="/img/community/2026-11-25/image011.webp" alt="WIT changes in pull request 5990, showing the sign function and the verifier interface used for credential brokering" />
+
+And I'm still waffling on the name if I'm being perfectly honest. What I originally had was `wasmcloud:broker/client`, and right now I'm calling it `http-client`, but really it should be like OAuth client. But I felt like I needed it to be generic because maybe I'm not always doing OAuth. I don't know. That's hard to imagine, but that was sort of the thought. And so basically, this is the thing that's going out and getting the token, but done by the host. And then I know that this is never something that is actually seen by the guest. Then I want to know how to do signing, and I want to know how to verify those signatures. So that's sort of the new WIT API for doing credential brokering.
+
+**Bailey Hayes** [29:27](https://youtu.be/bqRYlQCDXUY?t=1767)
+
+And basically your TL;DR is that by the end of this, a sandbox, aka a guest workload that's running here has a real identity, and it's able to talk to all of these downstream services using all of the right SPIFFE federation and token exchange standards that a lot of things use. And we can actually very easily expand out that feature set. It's all opt-in, so you opt into that by using those interfaces. And yeah, our end goal here is again continuing to have the best sandbox that nobody else has because you can't leak what you don't have.
+
+So I appreciate people jumping in and giving me reviews on a lot of this stuff. There are a lot of sequence diagrams, Frank. Actually, here, I prepped this, but I hadn't really gone all the way through them all. Essentially, right, you've got that agent tool. This is the demo that I showed earlier. It's got a placeholder.
+
+I guess the main trick to understand about WebAssembly components in general is that every API, every plugin interface transits the host, right? Which means the host has full visibility of every single one of these capability grants, and that's why not just for HTTP can we do brokering. We can do this for anything. Maybe you're making a connection over a socket, or you're trying to insert this for AMQP. I'm trying to think of a secret in AMQP, but I'm blanking right now. But imagine that there's an API there that's not an HTTP request over AMQP, and I wanted that to be able to broker in the right secret. Well, that plugin would just import this API. Well, actually, yeah, import and export. So it would use the types and it would export the brokering for it. And so if a component called in and was depending on the new AMQP host component plugin, it could be enabled to do secret brokering for you, and that's really powerful, right? Because each one of our plugins have domain expertise for what that capability is, and there's a number of places where a secret might be used. The way people are trying to solve this right now is really kind of crummy, in that they're all just trying to do basic proxying, man-in-the-middle kind of stuff, and they have no idea what really is a secret and who it really came from, unless they're totally set up mutual TLS all the way through each piece and part of the stack.
+
+So that's my speed rundown on a lot of this. I see that we have less than a minute, so thanks everybody for joining. I'll figure out why that is the case maybe another time. So yeah, thank you. Hope you have a good wasmCloud Wednesday.

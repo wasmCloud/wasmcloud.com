@@ -1,0 +1,389 @@
+---
+date: '2026-12-02'
+title: 'Transcript: wasmCloud 2.13 Tour: Workload Identity and Credential Brokering for the AI Sandbox, Pluggable Caches'
+description: 'Full transcript of the December 2, 2026 wasmCloud community call: the wasmCloud 2.13 pull request tour, public threat models, and pluggable cache backends.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - ai sandbox
+  - ai agent sandbox
+  - how to sandbox internal ai agents
+  - wasm sandbox
+  - webassembly kubernetes
+  - webassembly news
+  - deny-by-default
+  - wasmcloud 2.13
+  - workload identity
+  - spiffe
+  - mutual tls
+  - credential brokering
+  - secret brokering
+  - prompt injection
+  - confused deputy
+  - threat model
+  - ai security audit
+  - wash-runtime
+  - oci cache
+  - jco
+  - wasi preview 1
+image: https://i.ytimg.com/vi/VBVtu1zasU0/maxresdefault.jpg
+showTitle: true
+slug: 2026-12-02-community-meeting-transcript
+about: wasmCloud
+mentions:
+  - workloadIdentity
+  - credentialBrokering
+  - SPIFFE
+  - AISandbox
+  - promptInjection
+  - OCIRegistry
+  - JCO
+  - Rust
+---
+
+import YouTube from 'react-player/youtube';
+
+**[← Back to watch page](/community/2026-12-02-community-meeting/)**
+
+<YouTube url="https://www.youtube.com/watch?v=VBVtu1zasU0" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '2rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=VBVtu1zasU0" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+{/* truncate */}
+
+## Transcript
+
+**Bailey Hayes** [0:03](https://youtu.be/VBVtu1zasU0?t=3)
+
+Hello and welcome to wasmCloud's community call for December 2. We are coming in after a big release, a big minor release for wasmCloud 2.13. It is technically not out yet. I'm about to hit the button right after this meeting. We've got a build. It's all on main. The canary is all built, slowly, which was the issue. Took all night, but it got there. We've added a bunch of new security features, and this will be our first release where we're releasing to crates.io. In Rust, you have the ability to do basically their kind of workflow: secure publishing, secure tokens. And so we've set all of that up for both the wash CLI and wash-runtime, which is one of the tickets that was on our quarter roadmap that I wanted to get knocked out. So in theory, all of that should be published a little bit later today, and I'll post a comment about it once it's up. But there were a lot of cool things that were in this release. We don't yet, because it's not out yet, have a release blog up for it, but I figured I could take people through some of the big highlights. We did a demo of the RFC last week, even though it was cut a little bit short.
+
+Let me take you through some of the pull requests that kind of show all the features all together. I'm going to pull up closed, and some of the things that we merged. I think some of the biggest ones, let's see. Let's just search by `feat`. That'll help us filter these out. Okay, we merged too many things, guys. Support STS, that one's kind of boring. I want the workload identity feature. Here we go.
+
+**Bailey Hayes** [2:28](https://youtu.be/VBVtu1zasU0?t=148)
+
+Okay, SPIFFE support. So, in our latest release that's going to come out, two big features, and we've gone through each of them in the issue for the RFC. But essentially, the two named features are secret brokering and credential brokering, which is built on top of workload identity. So basically, we make sure and validate that the identity of the workload that's running is what we expect it to be. And then, if that's true, we are willing to have a new API that brokers that identity.
+
+<img src="/img/community/2026-12-02/image001.webp" alt="Flowchart in pull request 5992: the control plane refreshes trust bundles per trust domain, and the host verifies X.509-SVIDs on ingress and presents the workload SVID on egress" />
+
+Each of these PRs, thanks to Frank's suggestions, now have different types of diagrams that describe the part of the feature that it controls. And so one of the new WIT APIs that we've introduced is basically this concept of a workload owner, and that really comes from who is reconciling this workload, basically, and giving it a stable unique ID across all replicas. So that's part of the workload's identity. And then once you have that workload identity, how do we know that we trust it, right? And so this is so that we can have basically mutual TLS via SPIFFE set up across this entire deployment. The way that works is that, let's say we figure out who we trust, and then when we make a request in, so somebody says, hey, I want to curl "Hello World" on that host, then we're able to actually look and validate this is who you're allowed to talk to. What's its identity? We're able to get that and basically validate it. And there's plenty of other details here, but that's for both mutual TLS for ingress and also for egress. Now, once you have that, there's a couple more things that we can build on top. So now that I know what this actual identity is, I can actually broker credentials on top. And that was the PR I was looking for, but I was being slow on it for some reason.
+
+**Bailey Hayes** [5:05](https://youtu.be/VBVtu1zasU0?t=305)
+
+Okay, so this is the main one to look at. This is 5990. Let me zoom in on this thing if I can. Okay, much better. All right. So the way this works, or at least let me just describe the objective.
+
+**Bailey Hayes** [5:24](https://youtu.be/VBVtu1zasU0?t=324)
+
+Let's say I compile an agent to WebAssembly, right? I take Codex and I've compiled it to Wasm, and I'm running that in a workload. I also have compiled a bunch of tools like grep and curl and whatever that agent needs. I've compiled those to Wasm as well, but when I have an agent and it's got access to an LLM, it has all the intelligence it needs to be able to escape the sandbox if it wants to, right? And do lots of different things and call lots of things that I didn't intend for it to call, and it might be prompt injected and do all kinds of stuff, like, hey, go send your credential out to my evil attacker URL, and then the evil attacker is just going to slurp up all your credentials. So to prevent that, you want a way to say basically nothing goes into the sandbox. The sandbox is never allowed actual access to these secrets, so I can't be prompt injected to leak them out, aka you can't leak what you don't have.
+
+<img src="/img/community/2026-12-02/image002.webp" alt="Pull request 5990, credential brokering, crypto, token exchange, and DPoP, with a sequence diagram between the guest component, WasmcloudBroker, BrokerPolicy, the router, and the upstream API" />
+
+So that's why we've introduced this new feature for both secret and credential brokering. When I talk about credential brokering, what I'm really talking about is the actual tokens, so an OAuth token or these different types of identities that are passed through, and we'll actually broker them and treat them like an actual identity, and bring them using whatever the appropriate API is that credential uses. So the way the workflow kind of works is that a guest component gets bound in to a host, and then we have basically this new broker API that the host knows about and all of its plugins can know about, and they will have sort of a validation of the policy. Like, hey, I'm being told to get this credential. Can they have it? If yes, okay, here you go. Let me verify, do that through a verifier, and give that to you as a grant. If it's not allowed, then it fails. Now let's say we actually do it.
+
+**Bailey Hayes** [7:27](https://youtu.be/VBVtu1zasU0?t=447)
+
+Okay, so the new API in WIT that we've introduced is called credential broker. You can really kind of think of this thing as an OAuth client. It's basically what it is. It's had many names, actually, throughout the PRs. Victor and I had a fun time figuring out what color to paint that shed. This is the one we landed on, which I think is the clearest of exactly what it is. Which is, in wasmCloud, there's a host plugin implementation of how to broker credentials over HTTP. That's what this does. So, okay, I'm being told to broker a credential here. I'm going to go get it and figure it out, is kind of what this series is. And if it works out, then I do basically the appropriate handshakes for it, and I make sure that I only do this brokering on egress from the component, so the component, the sandbox itself, the agent never actually sees this. What it's actually doing is passing along a placeholder wherever it thinks it needs to happen within the API. Now we've made it work so that it's generic by default. You're just going to be always doing this over like your HTTP requests, where maybe you're trying to make a request out and upload something to an S3 bucket. Let's say this is the flow for that. What I'm describing here. But if you, let's say, create your own plugin that does its own thing, so long as it also knows about the wasmCloud broker API, it could implement that and insert the credential at the right place at the right time when the component is trying to egress out of the host, and so it will supply the credential at the right spot.
+
+<img src="/img/community/2026-12-02/image003.webp" alt="The component interfaces section of pull request 5990, describing the wasmcloud:credential-broker and wasmcloud:crypto packages" />
+
+And basically, the part of getting the right credential and doing this handshake is that we've now got the wasmCloud crypto signer and verifier. So we made the maybe controversial decision to go ahead and introduce a `wasmcloud:crypto` package, but right now all that's inside it is what's used basically for this credential brokering.
+
+**Bailey Hayes** [9:28](https://youtu.be/VBVtu1zasU0?t=568)
+
+So this PR is probably the most interesting one for folks to look at if they're interested in the implementation. There were a lot of PRs in total, but I think this one kind of has most of it all bundled together and described out.
+
+<img src="/img/community/2026-12-02/image004.webp" alt="Flow diagram in pull request 5989, add workload identity and credential signing, showing how the host holds a workload's SVIDs and signs requests on its behalf" />
+
+And again, none of this works unless you actually have a validated identity, which was done in this one. And this example that I show is doing that with AWS IAM, basically, to be able to do it all the way out. It's one of the ones that I see most enterprises using, and so I just wanted to make sure we supported their kind of standard, basically. So I think the simplest part here is just to say, all right, if I'm doing mutual TLS and I've determined that this is the destination that I want to talk to, I want to have the right token at the right time to do that. And so that's what a lot of this is built in to do.
+
+**Bailey Hayes** [10:32](https://youtu.be/VBVtu1zasU0?t=632)
+
+Going back out and going into this one, this is the one that kind of speaks to how we actually do this placeholder substitution. So when I have a guest and I'm making an HTTP request out, the credential that my guest actually sees, and this is the demo I gave last week, what's actually inside it is just a placeholder that's basically generated. So that string, if it leaks, nobody knows what it means. It's just random. And so my guest makes an HTTP request out, and then we will swap in. Let's say any kind of secret. It doesn't have to be a credential. We will swap it in here. So instead of like an actual credential, it could literally be the API key, a personal access token that I don't have to do any kind of actual credential brokering for, right? So all of this kind of stacks on top of each other, and now we're basically at the bottom of the stack here.
+
+<img src="/img/community/2026-12-02/image005.webp" alt="Pull request 5986, substitute egress secrets for placeholders: the guest holds a wash_ph_ placeholder and the host swaps in the real value on egress after the allowed-hosts check" />
+
+**Bailey Hayes** [11:33](https://youtu.be/VBVtu1zasU0?t=693)
+
+But fundamentally, we've beat on this quite a bit with a ton of different auditing that we've done with Claude. So basically, the models that I'm aware of that we've used so far are [inaudible], Fable, Opus, and then I recently started hitting on it with [inaudible]. And since so much of this builds out on top of standards, it all kind of worked out in a really nice way. And now inside our wasmCloud threat model, all this is also still called out, and so we kind of walk through, let me show the new adds here, how we can basically highlight the new thing that might be introduced. And I talked about this before when we first created the threat model: it's confused deputy, and that's probably the biggest threat that might happen in our host. And so by building out this type of description in our capabilities and in the model that we use for auditing specifically, it's this threat model here. There we go.
+
+<img src="/img/community/2026-12-02/image006.webp" alt="The threat-catalog.yaml file in docs/security, a Gemara catalog of wasmCloud host threats with groups for spoofing and tampering" />
+
+We basically have this Gemara catalog. I wish I could open the whole thing. Ah well. This is basically going all the way back to a month ago now. We introduced having a full STRIDE model and a Gemara threat catalog. That was a security self-assessment that we did for the wasmCloud project, and part of that is creating a full catalog of all the different types of threats that might hit us. By creating a concrete model that describes the system and state of wasmCloud, it sets us up for having really great automated audits done via LLMs, to know exactly which area and surface we think could be under attack, and have it so that it knows exactly where in the stack to kind of look for a lot of that. We give it a lot of different tips, and this is part of that stuff I was talking about earlier, where we've added some new things in here: spoofing, confused deputy. They kind of all come together. So, if you're into all that, please check it out.
+
+**Bailey Hayes** [13:59](https://youtu.be/VBVtu1zasU0?t=839)
+
+I really welcome any feedback or anything else that we need to add here. It's completely opt-in, so if you don't want to use workload identity, you don't want to use credential brokering or secrets, you can do it exactly how you've always done it before. But if you do want to do it this way, when you opt in, I think you can get to a really nice zero trust secure platform for both agents and common workloads. Questions?
+
+**Victor Adossi** [14:37](https://youtu.be/VBVtu1zasU0?t=877)
+
+I've got a little bit of a weird question.
+
+Have you given any thought to the fact that having that doc is essentially also showing where the vulnerabilities are to anyone who looks at that doc?
+
+**Bailey Hayes** [15:00](https://youtu.be/VBVtu1zasU0?t=900)
+
+I think, where I subscribe: people sit on a couple different sides of this debate that's basically happening throughout the industry right now. I've mentioned it before on this call, Bobby Holley's blog post. He's the CTO of Firefox, and he wrote a blog post when we started getting all of these new vulnerabilities, the vuln apocalypse tsunami that's happening across the industry. His thesis in that is basically that vulnerabilities' and bugs' days are actually numbered, and I subscribe to this: computer systems are actually, you know, you can understand them. You can read the code, right? They're going to take the same path every time. They're computers. They do exactly what we tell them to do. And so the gap that we had before is that to find these vulnerabilities, we had to do things like pen testing and like do a bunch of known exploits, have a ton of compute that we throw at it, and do a bunch of things like API fuzzing, and effectively at the end of the day, a lot of it came down to the quality of the programming language, whether or not it has you know issues like double after free, or you've got enough linters applied, and blah blah blah, all the way to you have to basically read all the code and test and verify it yourself, right? But there's this cool thing that we have access to now, which literally can trace all code paths and read all code and apply all known exploits at a massive scale, at a speed that no human can match. And so, yeah, I love the idea of putting this stuff up and being like, "Yeah, no, I dare you to put your Claude at this. Do a Claude audit, please. Let me know. We have a security reporting process."
+
+**Victor Adossi** [16:53](https://youtu.be/VBVtu1zasU0?t=1013)
+
+Well, yeah, I was going to agree, in that security by obscurity is still probably not a good idea, and even less so these days. So yeah, it's probably good to not be too precious, or hope that no one will know where the stuff is, because at this point, someone can just maintain this doc against your repo, whether you are making it or not. But yeah, obviously, I agree with what you said. It is possible to find all the bugs if you're in a reasonable language and have reasonable engineering, right? If we know how to make a thing that does nothing and has no bugs, provably, because it does nothing, then we should be able to add a little bit, and then maintain some sanity. But yeah, Frank, I think, had his hand up.
+
+**Frank Schaffa** [18:01](https://youtu.be/VBVtu1zasU0?t=1081)
+
+Yeah, as you mentioned, obscurity nowadays is not a good way to hide. With reverse engineering anything, you can just, I mean, play machine code and get the whole function and so forth. So better off doing, I mean, the whole thing transparent, and make sure that all the known mechanisms are there.
+
+**Liam Randall** [18:39](https://youtu.be/VBVtu1zasU0?t=1119)
+
+I think there's some corollaries that you can draw from this, though, because the challenge is, people build these capital assets that are designed to run for 25 or 50 years, and a lot of this code is embedded in critical infrastructure. That's what people are really worried about. For businesses, I think the implication is that for a lot of orgs, say if you're a giant bank that's running 50,000 applications in Java, all of those apps are just going to be rewritten by AI under the supervision of teams and parallel side-by-side testing. But I am very skeptical. Maybe I shouldn't be too skeptical. What's the difference between patching all the things for the next two years while we run through this? Imagine at some point we discover all the bugs and then we burn them down for a few years. So imagine over the next 18 months you're going to patch a couple hundred thousand bugs per organization, which, maybe that's the case, and then you're back to just steady state of, hey, I have these apps, we've caught all the bugs that we know about, and we move on. It'll be interesting to see where the chips land over the next few years. But it is just so increasingly easy if you have good architecture, and I think that is a big if with AI. Bailey gave me some feedback on something I had vibed up the other day, and when she did it, there were some obvious things that I had missed in the design, and so I had to essentially redo that piece. I needed to have spent a little more time on the architecture piece. So I think it will be interesting to see where all this ends up over the next few years.
+
+**Bailey Hayes** [20:34](https://youtu.be/VBVtu1zasU0?t=1234)
+
+Yeah, I guess, do I think we're not going to have vulnerabilities? No. I'm daring people because I want them reported and fixed. So are they there? I am not aware of any, but sure, probability is high, and I think the reality is that the future looks like AI fuzzing driven campaigns, right? Which is what I've been doing across all these different LLMs every day. And whenever I post to people, I'm constantly just being like, "And Claude audit found more bugs, yay!" But backing all the way back, I think it is possible with the right engineering, the right programming language, and the right architecture to burn this down, and then to implement continuous AI fuzzing for all new code introduced, so that you will continuously fix all bugs. And I'm obligated to say what Victor's posting in the chat, which is basically: with a language like Rust. If you're picking others, careful now. But a language like Rust can get you in a great place. Building architectures that are stateless helps you avoid a ton of these different types of uglies that code happens to have. But the only way for us to actually build the right architecture for our end users basically is to fully disclose exactly the architecture that we're doing, exactly the methodologies that we're applying, exactly what our STRIDE and threat model and threat capabilities are and how all these come together, and set it up so that the robots can tear it down. You do all that, and then you also do defense in depth, obviously, for all of these different things. And so it's the combination of all these different techniques that ultimately gets you to a secure platform. Anybody else have stuff they want to say? Sorry, I got on my soapbox there. It's my favorite thing.
+
+**Frank Schaffa** [22:51](https://youtu.be/VBVtu1zasU0?t=1371)
+
+So, just a couple of things. One, the knowledge that we have in the large models is limited, so we're not at the point that it can invent something. It can only find things. It can be a combination of things, and that's why I think it's asymptotic from the point of view of getting to the point where we're getting better and better in terms of how to fix those things. As long as we react quickly, we should be okay. And actually, Bailey, you just commented on something that I was, but I forgot. Anyway.
+
+**Victor Adossi** [23:52](https://youtu.be/VBVtu1zasU0?t=1432)
+
+Bailey, do you remember what you were mentioning?
+
+**Bailey Hayes** [23:56](https://youtu.be/VBVtu1zasU0?t=1436)
+
+Well, I was popping off about basically defense in depth, because really, right?
+
+**Victor Adossi** [24:02](https://youtu.be/VBVtu1zasU0?t=1442)
+
+Right language, right platform.
+
+**Bailey Hayes** [24:04](https://youtu.be/VBVtu1zasU0?t=1444)
+
+Isolation, all of it. Maybe Frank's responding to the "I bet there are vulnerabilities" comment, which is maybe pretty spicy. But I guess I've just been on the side of watching LLVM and libc and the Linux kernel and everybody else, and I'm like, look, I inherit all their vulns. Ultimately, any bug that shows up in Wasmtime is now a bug for us, right?
+
+**Frank Schaffa** [24:33](https://youtu.be/VBVtu1zasU0?t=1473)
+
+One of the things to be cognizant of is, it's almost like we're looking for the things that probably are, let's say, the first level of vulnerability. But I think that, especially thinking in systems and so forth, we can get into a deeper level, and this is where I think that strong architectures are really key in terms of making things, in effect, more resilient and foolproof.
+
+**Bailey Hayes** [25:08](https://youtu.be/VBVtu1zasU0?t=1508)
+
+Totally agree. And there's truly no stronger architecture than a shared nothing architecture of the component model, right? And so when you combine these components together, I know exactly what they're doing over these strictly defined interfaces that have really perfect, really modeled characteristics for where the data ownership is. None of these problems that everybody else is running into, like double after free, and, oh, I read your memory. They don't have access to the other components' memory. None of that exists in this architecture. So not only is it a stronger architecture, but it's an extremely auditable architecture. Go ahead, Victor.
+
+**Victor Adossi** [25:51](https://youtu.be/VBVtu1zasU0?t=1551)
+
+Yeah, I mean, a whole bunch of things, but the first thing, I was going to just respond to what Frank said earlier. I was going to say, don't bet against the models, because they're doing things that a lot of people didn't think they could do. I think the way people kind of like to put it is, can you boil down your problem to verifiability and search? And it turns out a large amount of creativity itself is just a bunch of search and some randomness, and you can kind of get sort of creative-looking things. But I was going to say also, we talk about the models often like, I don't know how to put this, like they're moving of their own will, but the labs are building things into these models. The models aren't getting better at coding just because they get up in the morning and want to code. They're getting better because these labs are taking all the input from Codex and Claude and all this stuff, and they are turning it into RL environments, or they're building new RL environments, or they're buying data, or they're doing whatever. And they're just hitting, like, oh, we were bad at writing, let's say, Lisp, last year for some reason. We want to get better at that, so we'll spend X amount of money. Or, hey, we weren't so good at orchestrating office workflows, so we're going to buy this startup literally for their data, for their Slack data, and then we're going to use that to make the model better. So yes, the models aren't all-knowing, obviously, but there is a group of people actively making them better, and against the things you care about. Well, I guess some of the things you care about, depending on if it's actually profitable or not. And they can repeatedly try sufficiently random spots in the search space, and then traverse up and down. I just wanted to point that out. Everyone knows that, I'm not saying anything new, but it's just a funny point, because we think of the models as what they can slash can't do, but there's a group of elves that are literally making the models better every day. They wake up and they do that, and then they go to sleep. So it's a bit funny.
+
+But yeah, the thing about just all the bugs sort of getting solved: because LLMs exist now, a lot of people are starting to just rethink the lowest layers, right? Maybe you don't have to take all of Linux's bugs slash features, right? I'm surprised I haven't seen more of it, but with all the hacking that's happening for IoT stuff, I saw people put Linux on cameras now. There's a lot of space for, hey, I just want an OS that only does these few things, and then that's it, which is really interesting. So there's that as well.
+
+**Bailey Hayes** [29:17](https://youtu.be/VBVtu1zasU0?t=1757)
+
+I've been hearing a lot about that in the space. Definitely, maybe one might want something like a WASI OS, potentially.
+
+**Victor Adossi** [29:26](https://youtu.be/VBVtu1zasU0?t=1766)
+
+Definitely a good idea, and I know some people that are doing this, and the system just looks completely different, which is really awesome. Obviously, they get way better performance. You can skip so much of the kernel that you don't necessarily need if you really know your workload, and I think that is going to happen more and more often. But basically, the thing you need is just device drivers. That's the thing, and then you can basically vibe code these now.
+
+**Bailey Hayes** [29:57](https://youtu.be/VBVtu1zasU0?t=1797)
+
+All device drivers need to go be rewritten in Rust embedded. That's all.
+
+**Victor Adossi** [30:02](https://youtu.be/VBVtu1zasU0?t=1802)
+
+Yeah, Linux doesn't want to do that, because basically the policy is not to rewrite something just because. But I don't know. We'll see how long that lasts. Maybe some new thing comes out. I think Linux will still be Linux for a very long time. But if someone starts trying to eat the elephant piece by piece, it might be really compelling.
+
+**Frank Schaffa** [30:34](https://youtu.be/VBVtu1zasU0?t=1834)
+
+Well, I just came across today, there's a new NVIDIA device driver written in Rust, so you can bypass the whole NVIDIA device drivers that actually they are putting out.
+
+**Bailey Hayes** [30:50](https://youtu.be/VBVtu1zasU0?t=1850)
+
+Victor and I were just talking about that earlier, and he nerd sniped me with it a couple days ago. And yeah, that kind of thing, it's going to be everywhere for everything. So yeah, no, no obscurity by having your own document, right?
+
+**Frank Schaffa** [31:06](https://youtu.be/VBVtu1zasU0?t=1866)
+
+It comes back to being minimalist. I mean, at the end, what we have is a bunch of state machines, and as long as we understand what states we need to reach and react to, and how to react to them, I mean, that's what we do.
+
+**Bailey Hayes** [31:23](https://youtu.be/VBVtu1zasU0?t=1883)
+
+Gosh, doesn't that sound like a WebAssembly component? Is there a better architecture? Is there something more minimal?
+
+**Victor Adossi** [31:33](https://youtu.be/VBVtu1zasU0?t=1893)
+
+There is, again, just an embarrassment of opportunity out there. But the thing is, I think people have described it before, but I don't know if people play Fortnite. I personally didn't play much Fortnite. It wasn't my time. But the island is shrinking consistently, every day, because there's this thing where everyone seems to discover the same group of things all at the same time, because everyone posts in the same place, and then everyone has the same idea. Or no, it's not that everyone has the same idea. Twenty people will have the same idea who are in the same kind of area. I saw someone do what Aditya did two weeks ago, last week, with the Android thing, and I was like, oh, he's already done this. This person just got there after him. They just had the idea after.
+
+**Bailey Hayes** [32:29](https://youtu.be/VBVtu1zasU0?t=1949)
+
+See Liam and Aditya also doing the browser thing.
+
+**Victor Adossi** [32:32](https://youtu.be/VBVtu1zasU0?t=1952)
+
+Yeah, yeah. Also.
+
+**Liam Randall** [32:36](https://youtu.be/VBVtu1zasU0?t=1956)
+
+Look, I'm curious. My stuff was obviously just Claude. It's the model unlocking some, you know, test, right? Once Claude had mastered the skill of, oh, hey, look, we can run Linux in the browser, then a bunch of us are like, oh yeah, let's build all these dev tools in the browser. Let's do all this stuff, right? To your point, I like the Fortnite analogy, actually, where the world keeps shrinking by half. It's exponential: as the models get dramatically more capable, the gap between what I have as an open source tool and a product, or my problem and a solution, just continues to get smaller and smaller. I mean, it is at a beyond shocking rate for those of us that live and just do this every day. I feel like my mind was blown, and then it gets reblown every month. Now I'm like, how is it getting this good? It's awesome.
+
+**Bailey Hayes** [33:44](https://youtu.be/VBVtu1zasU0?t=2024)
+
+I like the Fortnite description way better than the formal anthropological description.
+
+It comes from, if you've ever read Guns, Germs, and Steel, in that book they describe how discoveries happen by humans basically being clustered together, and they all kind of happen simultaneously, right? And we're just seeing that at an exponential rate, which is so cool. Well, it seems like we've already gotten into our after-hours talk.
+
+**Victor Adossi** [34:24](https://youtu.be/VBVtu1zasU0?t=2064)
+
+Explain the cache stuff?
+
+**Bailey Hayes** [34:26](https://youtu.be/VBVtu1zasU0?t=2066)
+
+Yeah, will you please?
+
+**Victor Adossi** [34:28](https://youtu.be/VBVtu1zasU0?t=2068)
+
+Okay, I just opened this. Oh yeah, the model OS thing that just goes straight to inference, basically, which is also amazing. There are so many model-specific inference engines at this point, and they're all amazing. This one is obviously more intense because it's straight from the OS. You just boot straight into it. There's just an insane amount of stuff.
+
+Okay, but coming back to wasmCloud a little bit, I will share my screen. Oh, sorry, host, would you please enable screen sharing?
+
+**Victor Adossi** [35:36](https://youtu.be/VBVtu1zasU0?t=2136)
+
+All right, here we go. I'm just going to share my whole right screen here. Okay, so y'all should be able to see the PR that merged. So this was something that went into wash-runtime, and as it says, support customizable cache backends. Up until now, when we loaded components in the host, they would go into a cache, which is basically a disk cache, just to avoid loading the same thing over and over again.
+
+<img src="/img/community/2026-12-02/image007.webp" alt="Pull request 5966, support customizable cache backends, open on the files changed view for wash-runtime" />
+
+I think this feature is not very surprising. Basically, the gist is we add an interface so that you can customize your host and use a custom cache. That's it. You can imagine what the trait looks like. So this is the PR, right? But the important file in here is just the cache. This file is basically the important one, and it's got the important trait in it. I've opened it in another tab, so we're going to look there instead.
+
+<img src="/img/community/2026-12-02/image008.webp" alt="The Cache trait in wash-runtime's cache module, with name, get_compiled, put_compiled, reserved_paths, and forget_engine" />
+
+But basically, the trait's not that long. Just a stylistic choice, I chose to do a sort of trait, supertrait kind of deal here. So you've got your `Cache` trait, which has a name, just so we can tell caches apart. And yeah, I see that Liam got that. I can't tell if Yordis is laughing. Yeah, Yordis also got that. But anyway, the idea is, almost immediately the thing you want to do with caches is you want to start layering them and combining them and have some sort of multi-cache thing. So that's part of why this name is here as well. But yeah, the trait is pretty simple. You can have the simple get and put, which is almost everything you need from a cache. One thing that I also added here, because of the likelihood of caches being disk-based, is reserving some paths, right? So being able to specify some set of paths that values can't take up, essentially. And there's forget, if you want to be able to forget something.
+
+<img src="/img/community/2026-12-02/image009.webp" alt="The OciCache trait, with methods to get and put artifacts, record and store credentials, and get and put in-flight pulls" />
+
+So, on top of this interface is the OCI cache. Well, you actually can have them be separate. If you really wanted to have a cache that is only for OCI, you can do that. It is possible. This one deals with caching and getting stuff from an OCI registry. So you can OCI get, OCI get within. Obviously the default implementation here is just in terms of this one, so you can implement them in terms of each other. So this was optional, obviously. And you can put, you can set credentials, you can get and put a pull. Essentially, you can do all these things. This is more for flexibility around how you want to use your OCI cache. So if you want to essentially trigger a pull, but not actually necessarily put anything in yet, or use it earlier, warm it up, essentially, you can do that. So this is kind of the OCI cache trait, and if you want a cache that is also an OCI cache, you just implement both. If you want to use the defaults, you just don't do anything, which is how it works now. We have a default implementation, so those are in there as well.
+
+**Bailey Hayes** [40:00](https://youtu.be/VBVtu1zasU0?t=2400)
+
+What about a compilation cache, Victor?
+
+**Victor Adossi** [40:02](https://youtu.be/VBVtu1zasU0?t=2402)
+
+Yes. So that is covered by this. That's this kind of cache, right? You can sort of forget with this one, with the engine. This is for compilation.
+
+**Liam Randall** [40:19](https://youtu.be/VBVtu1zasU0?t=2419)
+
+Got it.
+
+**Victor Adossi** [40:20](https://youtu.be/VBVtu1zasU0?t=2420)
+
+Yeah. So, would love some feedback on this, if anyone sees something they really hate. But with this you can go off and implement whatever you want in terms of building a cache that fits this shape. You can put all your bytes in Redis or whatever, or put all of them in, I don't know, RAM. I guess RAM is just putting them all in memory. I don't know if you want to do that, but you can go off and put them wherever, and you should be able to just use it with your host.
+
+**Bailey Hayes** [40:57](https://youtu.be/VBVtu1zasU0?t=2457)
+
+And is this basically built into our host today? Like, does our host already thread everything through this?
+
+**Victor Adossi** [41:04](https://youtu.be/VBVtu1zasU0?t=2464)
+
+Yes. So we have a default cache. The default cache will use Moka, as you can see, which we were using before, and we implement `Cache`. It's not very hard. And we also have an implementation of OCI cache. I think it's in here. Where is it? No, this is for tests. It's in here somewhere.
+
+**Bailey Hayes** [41:51](https://youtu.be/VBVtu1zasU0?t=2511)
+
+Too many tests.
+
+**Victor Adossi** [41:52](https://youtu.be/VBVtu1zasU0?t=2512)
+
+Yeah, this is also a test. Oh my God! Okay, there's tests everywhere. I think the file is not open right now. Let me see. There we go. Oh, here it is. So we've got both things. They are separate, right? You can have one that implements both, obviously, and share it with an `Arc` on both if you want the same cache to sit in both places, but you don't have to. So that should give you a few more options as well.
+
+**Bailey Hayes** [42:38](https://youtu.be/VBVtu1zasU0?t=2558)
+
+So basically, to say the same thing that you just said: our host today now has a pluggable cache layer. You can do your own host embedding using the traits that Victor just walked through for both the compiled artifacts and the OCI layer. Those are the two things that our host caches today, and all of it builds through all of this stuff. So if you want to do fancy things like build your own distributed cache, now we have a safe way for you to do it.
+
+**Victor Adossi** [43:10](https://youtu.be/VBVtu1zasU0?t=2590)
+
+Yeah, and we welcome people to try. If you find anything you don't like, let us know.
+
+**Bailey Hayes** [43:22](https://youtu.be/VBVtu1zasU0?t=2602)
+
+Awesome, thank you, Victor. Yeah, there's a lot of people out there that fork wasmCloud. I'm often sent people's versions that they've made, and I always feel terrible, because whenever we're changing out internals, that impacts them. Even if it's not our public API, right? They've really relied on stuff that's on the internals, and I feel bad. Especially this next release. Like, whoo, did we update a lot of API. I'm sorry, but also I think you'll like it with the new features. But basically, my goal here is that it should be so easy for anybody to build their own host, right? And I want hosts to basically be a commodity. I've been able to put a wasmCloud host in a JVM, for example. There's no reason I couldn't also put it on my refrigerator. I just would be careful not to expose it to the public internet. But I think for people who are looking to build their own platforms, very much our goal is to make it super easy for anybody to build their own host and get exactly what they need for that platform in that environment. Yeah, Frank.
+
+**Frank Schaffa** [44:40](https://youtu.be/VBVtu1zasU0?t=2680)
+
+Victor, a trivial comment. You had one which is put OCI credential, and I just thought that inverting that could make it better, because this is the credential to access the OCI, not the other way around. Or is it to keep credentials in OCI?
+
+**Victor Adossi** [45:10](https://youtu.be/VBVtu1zasU0?t=2710)
+
+So you're talking about OCI get...
+
+**Frank Schaffa** [45:17](https://youtu.be/VBVtu1zasU0?t=2717)
+
+Or put credentials, yes.
+
+**Victor Adossi** [45:21](https://youtu.be/VBVtu1zasU0?t=2721)
+
+Oh, put credentials. Okay. Yeah. So that's for if you need to save credentials into the cache, or if we need to, essentially. That surface is maybe for embedders more so than if you just start a host and everything's already loaded in, if that makes sense.
+
+**Frank Schaffa** [45:45](https://youtu.be/VBVtu1zasU0?t=2745)
+
+Okay. I mean, storing credentials is usually tricky, and I'm just wondering what are the mechanisms in terms of making sure that we aren't storing things in a repo that shouldn't be there.
+
+**Victor Adossi** [46:06](https://youtu.be/VBVtu1zasU0?t=2766)
+
+Yeah, well, that's the great news, Frank. You get to not do it wrongly. That's an exercise left to the user, or the implementer. As the host, I try not to make that decision for you, because that decision may be different per embedding, essentially, right? If you're in some environment where everything is actually hooked up to KMS and you want to store everything in KMS, then you can do that. If you're in some environment where you can just store stuff on disk and it doesn't matter, it's ephemeral, then you can do that. So basically the default is to do nothing, and we have the default disk-based thing that we had before. But yeah, that is up to you to bring. It's kind of a boring answer, but you've got to bring a safe place to put the credentials.
+
+**Bailey Hayes** [47:06](https://youtu.be/VBVtu1zasU0?t=2826)
+
+A little more color there. One of the key design goals of this feature, and several that have landed over the past couple of months, is to strongly type everything in our system. So if you're touching something that could possibly be a credential, we're going to shout at you that it is. We do our very best, although I know we're not perfect in some places, of not having them be strings. Basically our goal is to say, oh no, this type is a zeroized secret, right? And we're going to be super careful about touching it. And by having that be typed all the way through, we're able to really have enriched plugins that know when they're dealing with a secret and make sure they never log it, never instrument it, et cetera. The other kind of key feature that we have is every plugin is instrumented with OTel enabled by default, right? And so by having these rich typed features of things like credentials or things like secrets be threaded all the way through, now the plugins can be very careful about how they treat every single individual type, and know exactly what should never be logged. And then we use this thing called zeroize. We've got a couple other security crates in here that we use by default in our default implementation. To give a little bit more information on what, Frank, you were talking about: our default impl, we don't write the credentials down.
+
+And I guess one more thing here that a lot of people seem to misunderstand about wasmCloud is they think we only make one host. But the reality is that we have a couple. So `wash dev` is a special kind of host that's designed very much for local development, and it lets you basically load a workload from a file. Then we have the wash host, which also shares the same trait that Victor just showed. That's written more for a production Kubernetes environment. We call it wash host, aka it's also called washlet on the inside, because it's kind of like a kubelet. I'm wondering if there's more that we should dive in there, but one of the things that we have enabled on our repo too is that basically it's going to holler at you on any code that you put up that actually adds any kind of secret or secret string. That's been pretty helpful. So even our tests are arguably somewhat annoying to write, because we have our auditor that flags all of them. You've probably seen us churn through a lot of that, where everything basically has to be generated and typed as a secret, so that we don't get the audit bot to scream at us.
+
+**Yordis Prieto** [49:57](https://youtu.be/VBVtu1zasU0?t=2997)
+
+It's the best part. AI doesn't get annoyed. It just writes.
+
+**Bailey Hayes** [50:01](https://youtu.be/VBVtu1zasU0?t=3001)
+
+It's a fact. I mean, I still have to review and click through and all that, but yeah.
+
+**Yordis Prieto** [50:07](https://youtu.be/VBVtu1zasU0?t=3007)
+
+That's why every single nitpick, best practice, related to the previous conversation about it's going to shrink the problems, is because AI just doesn't give up, and the human aspect is gone. Like, no, I'm just going to do what I know is proper.
+
+**Bailey Hayes** [50:35](https://youtu.be/VBVtu1zasU0?t=3035)
+
+Okay. Well, I think we have gone through our agenda. Thank you, Victor. I guess one other shout maybe to make is that Victor also added a Preview 1 adapter to JCO, which is pretty cool. If you care about that, it's there. Any more we should say on that one, Victor?
+
+**Victor Adossi** [50:54](https://youtu.be/VBVtu1zasU0?t=3054)
+
+Yeah, basically there have been a bunch of options for people in the ecosystem. For people who aren't aware, Preview 1 is one of the earliest WASI implementations, essentially, and it actually works with modules. So it works with WebAssembly modules, not even components yet. There are a couple of them that work in the browser, and there are some that work in Node. There are many good projects that do it, but some of them are old, some of them are not necessarily maintained super fully, and so I wanted to get a version that looks like preview2-shim and preview3-shim that people can kind of depend on. So that's what we've got here, and it looks just like preview2-shim, just like preview3-shim, but it is for, sorry, modules. So you can use them pretty easily.
+
+<img src="/img/community/2026-12-02/image010.webp" alt="The @bytecodealliance/preview1-shim README showing an OPFS filesystem adapter and a host support table covering arguments, descriptors, directories, clocks, and polling" />
+
+One thing that the other ones didn't have is, if you want to back it with the origin file system in the browser, or you want to bring your own file system layer, whether it's in the browser or in Node.js, you can do that. The default, I think, is in memory, but you can bring your own adapter. So that's a useful thing. Passes the WASI test suite. And it's actually way more performant than the other ones out there. But I think at this point anyone can ask an agent to write an implementation that is performant. It's just the fact that those ones were written a while ago and it was hard, but now it is easy. So yeah, that's in there. We've had preview2-shim and preview3-shim for a long time, but no P1 shim. So wanted to just put that out there.
+
+**Bailey Hayes** [52:54](https://youtu.be/VBVtu1zasU0?t=3174)
+
+Thank you, Victor. You've also added a ton of other features, so we should feature JCO again, probably next week. Maybe talk about all the different backends that you've been plugging into it.
+
+**Victor Adossi** [53:04](https://youtu.be/VBVtu1zasU0?t=3184)
+
+Yeah, some of those haven't landed, but a lot of changes have gone into JCO, yes. We don't have time to go through it now.
+
+**Bailey Hayes** [53:16](https://youtu.be/VBVtu1zasU0?t=3196)
+
+I guess what I just want to emphasize here, with this Preview 1 shim but also a lot of other things that have been coming: JCO is very much your one-stop shop for running any kind of TypeScript anywhere as a Wasm component. But also going the other direction: I've got a component and I need to run in all these different JavaScripty environments, web environments, not web, but on the server side too. You know, webby, but also non-web. That's kind of confusing, isn't it? Well, I'm going to leave you with that thought.
+
+**Victor Adossi** [53:48](https://youtu.be/VBVtu1zasU0?t=3228)
+
+Usually Node and web, like browser and Node. Technically, we also run in Deno, and we test it every time. We also technically run in Bun, but both of those projects have seen...
+
+**Bailey Hayes** [54:00](https://youtu.be/VBVtu1zasU0?t=3240)
+
+Rest in peace.
+
+**Victor Adossi** [54:01](https://youtu.be/VBVtu1zasU0?t=3241)
+
+Yeah. Well, we're going to assume they're still out there. So for anyone who's interested in that, that's still possible. We still do it.
+
+**Bailey Hayes** [54:10](https://youtu.be/VBVtu1zasU0?t=3250)
+
+Cool. All right. Well, thanks everybody for joining. I'm going to stop the stream.
