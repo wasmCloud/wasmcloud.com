@@ -1,0 +1,286 @@
+---
+date: '2026-12-02'
+title: 'wasmCloud 2.13 Tour: Workload Identity and Credential Brokering for the AI Sandbox, Pluggable Caches'
+description: 'A pull request tour of wasmCloud 2.13: SPIFFE workload identity and credential brokering for an AI sandbox, AI security audits, and pluggable caches.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - ai sandbox
+  - ai agent sandbox
+  - how to sandbox internal ai agents
+  - wasm sandbox
+  - webassembly kubernetes
+  - webassembly news
+  - deny-by-default
+  - wasmcloud 2.13
+  - workload identity
+  - spiffe
+  - mutual tls
+  - credential brokering
+  - secret brokering
+  - prompt injection
+  - confused deputy
+  - threat model
+  - ai security audit
+  - wash-runtime
+  - oci cache
+  - jco
+  - wasi preview 1
+chapters:
+  - { seconds: 3, label: "Welcome: wasmCloud 2.13 is about to ship" }
+  - { seconds: 36, label: "First release to crates.io with trusted publishing" }
+  - { seconds: 148, label: "SPIFFE support: secret and credential brokering on workload identity" }
+  - { seconds: 203, label: "The workload owner and mutual TLS via SPIFFE" }
+  - { seconds: 305, label: "PR #5990: credential brokering" }
+  - { seconds: 324, label: "The goal: an agent that can't be prompt-injected into leaking" }
+  - { seconds: 447, label: "The credential broker WIT interface" }
+  - { seconds: 553, label: "wasmcloud:crypto: signer and verifier" }
+  - { seconds: 568, label: "A validated identity and AWS IAM" }
+  - { seconds: 632, label: "Placeholder substitution for egress secrets" }
+  - { seconds: 693, label: "Auditing the release with Claude" }
+  - { seconds: 718, label: "Threat model: confused deputy, STRIDE, and a Gemara catalog" }
+  - { seconds: 839, label: "All of it is opt-in" }
+  - { seconds: 877, label: "Victor Adossi: does a public threat model expose vulnerabilities?" }
+  - { seconds: 900, label: "Bailey Hayes: bugs' days are numbered" }
+  - { seconds: 1013, label: "Security by obscurity doesn't hold" }
+  - { seconds: 1119, label: "Liam Randall: 50-year assets and AI rewrites" }
+  - { seconds: 1234, label: "AI fuzzing campaigns, Rust, and defense in depth" }
+  - { seconds: 1371, label: "Frank Schaffa: react quickly, build strong architectures" }
+  - { seconds: 1508, label: "Shared-nothing components are auditable" }
+  - { seconds: 1551, label: "Victor: don't bet against the models" }
+  - { seconds: 1757, label: "A minimal OS, a WASI OS, and drivers in Rust" }
+  - { seconds: 1893, label: "The shrinking island of ideas" }
+  - { seconds: 2136, label: "Victor Adossi: customizable cache backends" }
+  - { seconds: 2227, label: "The Cache trait" }
+  - { seconds: 2303, label: "The OciCache trait" }
+  - { seconds: 2400, label: "Compilation cache and the default Moka cache" }
+  - { seconds: 2558, label: "A pluggable cache layer for host embedders" }
+  - { seconds: 2602, label: "Forks, embedders, and hosts as a commodity" }
+  - { seconds: 2680, label: "Frank: where do cached credentials go?" }
+  - { seconds: 2826, label: "Typed secrets, zeroize, and OTel by default" }
+  - { seconds: 2922, label: "wash dev, wash host, and secret scanning" }
+  - { seconds: 3035, label: "JCO gets a WASI Preview 1 shim" }
+  - { seconds: 3196, label: "JCO as a one-stop shop" }
+image: https://i.ytimg.com/vi/VBVtu1zasU0/maxresdefault.jpg
+duration: 3260
+showTitle: true
+slug: 2026-12-02-community-meeting
+speakers:
+  - bailey-hayes
+  - victor-adossi
+  - frank-schaffa
+  - liam-randall
+  - yordis-prieto
+about: wasmCloud
+mentions:
+  - workloadIdentity
+  - credentialBrokering
+  - SPIFFE
+  - AISandbox
+  - promptInjection
+  - OCIRegistry
+  - JCO
+  - Rust
+---
+
+import YouTube from 'react-player/youtube';
+
+{/* Video hero — the whole point of this page */}
+
+<YouTube url="https://www.youtube.com/watch?v=VBVtu1zasU0" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '1.5rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=VBVtu1zasU0" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+The December 2, 2026 wasmCloud community call was a pull request tour of wasmCloud 2.13, which shipped a few hours later. Bailey Hayes walked through SPIFFE workload identity and the secret and credential brokering built on it, the features that let an **AI sandbox** hold an agent that can't leak credentials it never had. The group then debated whether a public threat model helps attackers, and Victor Adossi showed pluggable cache backends for `wash-runtime` and a WASI Preview 1 shim for JCO.
+
+{/* truncate */}
+
+## Key Takeaways
+
+- **wasmCloud 2.13 adds workload identity.** A workload can run with a SPIFFE identity that the host holds for it. [PR #5992](https://github.com/wasmCloud/wasmCloud/pull/5992) verifies peers for mutual TLS on ingress and egress, and [PR #5989](https://github.com/wasmCloud/wasmCloud/pull/5989) adds the identity and credential signing. The docs are in [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity)
+- **Secret and credential brokering keep credentials out of the sandbox.** With [placeholder substitution (#5986)](https://github.com/wasmCloud/wasmCloud/pull/5986), the guest holds a random placeholder and the host swaps in the secret on egress. [PR #5990](https://github.com/wasmCloud/wasmCloud/pull/5990) adds `wasmcloud:credential-broker` and `wasmcloud:crypto` interfaces for OAuth-style token exchange. Bailey's line: "you can't leak what you don't have"
+- **First release published to crates.io.** `wash` and `wash-runtime` now publish to crates.io through trusted publishing, with short-lived tokens in place of a stored API key
+- **The threat model is public on purpose.** Victor asked whether the [threat catalog](https://github.com/wasmCloud/wasmCloud/blob/main/docs/security/threat-catalog.yaml) shows attackers where to look. Bailey said security by obscurity is over, because an LLM can build the same document from the repo. She runs AI audits against the catalog and invited everyone to do the same and report what they find
+- **Architecture is what makes audits tractable.** The group agreed that Rust, stateless design, defense in depth, and the shared-nothing component model shrink the space an audit has to cover. One component can't read another's memory
+- **Pluggable cache backends for embedders.** Victor's [PR #5966](https://github.com/wasmCloud/wasmCloud/pull/5966) adds `Cache` and `OciCache` traits to `wash-runtime`. A [custom host](/docs/runtime/building-custom-hosts/) can now keep compiled components and OCI artifacts in its own store, such as Redis, or layer several caches
+- **JCO has a WASI Preview 1 shim.** Victor added [`@bytecodealliance/preview1-shim`](https://github.com/bytecodealliance/jco/pull/2594), which runs Preview 1 modules in Node.js and browsers with a bring-your-own filesystem layer
+
+## Chapters
+
+- [0:03 — Welcome: wasmCloud 2.13 is about to ship](https://youtu.be/VBVtu1zasU0?t=3)
+- [0:36 — First release to crates.io with trusted publishing](https://youtu.be/VBVtu1zasU0?t=36)
+- [2:28 — SPIFFE support: secret and credential brokering on workload identity](https://youtu.be/VBVtu1zasU0?t=148)
+- [3:23 — The workload owner and mutual TLS via SPIFFE](https://youtu.be/VBVtu1zasU0?t=203)
+- [5:05 — PR #5990: credential brokering](https://youtu.be/VBVtu1zasU0?t=305)
+- [5:24 — The goal: an agent that can't be prompt-injected into leaking](https://youtu.be/VBVtu1zasU0?t=324)
+- [7:27 — The credential broker WIT interface](https://youtu.be/VBVtu1zasU0?t=447)
+- [9:13 — wasmcloud:crypto: signer and verifier](https://youtu.be/VBVtu1zasU0?t=553)
+- [9:28 — A validated identity and AWS IAM](https://youtu.be/VBVtu1zasU0?t=568)
+- [10:32 — Placeholder substitution for egress secrets](https://youtu.be/VBVtu1zasU0?t=632)
+- [11:33 — Auditing the release with Claude](https://youtu.be/VBVtu1zasU0?t=693)
+- [11:58 — Threat model: confused deputy, STRIDE, and a Gemara catalog](https://youtu.be/VBVtu1zasU0?t=718)
+- [13:59 — All of it is opt-in](https://youtu.be/VBVtu1zasU0?t=839)
+- [14:37 — Victor Adossi: does a public threat model expose vulnerabilities?](https://youtu.be/VBVtu1zasU0?t=877)
+- [15:00 — Bailey Hayes: bugs' days are numbered](https://youtu.be/VBVtu1zasU0?t=900)
+- [16:53 — Security by obscurity doesn't hold](https://youtu.be/VBVtu1zasU0?t=1013)
+- [18:39 — Liam Randall: 50-year assets and AI rewrites](https://youtu.be/VBVtu1zasU0?t=1119)
+- [20:34 — AI fuzzing campaigns, Rust, and defense in depth](https://youtu.be/VBVtu1zasU0?t=1234)
+- [22:51 — Frank Schaffa: react quickly, build strong architectures](https://youtu.be/VBVtu1zasU0?t=1371)
+- [25:08 — Shared-nothing components are auditable](https://youtu.be/VBVtu1zasU0?t=1508)
+- [25:51 — Victor: don't bet against the models](https://youtu.be/VBVtu1zasU0?t=1551)
+- [29:17 — A minimal OS, a WASI OS, and drivers in Rust](https://youtu.be/VBVtu1zasU0?t=1757)
+- [31:33 — The shrinking island of ideas](https://youtu.be/VBVtu1zasU0?t=1893)
+- [35:36 — Victor Adossi: customizable cache backends](https://youtu.be/VBVtu1zasU0?t=2136)
+- [37:07 — The Cache trait](https://youtu.be/VBVtu1zasU0?t=2227)
+- [38:23 — The OciCache trait](https://youtu.be/VBVtu1zasU0?t=2303)
+- [40:00 — Compilation cache and the default Moka cache](https://youtu.be/VBVtu1zasU0?t=2400)
+- [42:38 — A pluggable cache layer for host embedders](https://youtu.be/VBVtu1zasU0?t=2558)
+- [43:22 — Forks, embedders, and hosts as a commodity](https://youtu.be/VBVtu1zasU0?t=2602)
+- [44:40 — Frank: where do cached credentials go?](https://youtu.be/VBVtu1zasU0?t=2680)
+- [47:06 — Typed secrets, zeroize, and OTel by default](https://youtu.be/VBVtu1zasU0?t=2826)
+- [48:42 — wash dev, wash host, and secret scanning](https://youtu.be/VBVtu1zasU0?t=2922)
+- [50:35 — JCO gets a WASI Preview 1 shim](https://youtu.be/VBVtu1zasU0?t=3035)
+- [53:16 — JCO as a one-stop shop](https://youtu.be/VBVtu1zasU0?t=3196)
+
+## Meeting Notes
+
+### wasmCloud 2.13 and Trusted Publishing
+
+Bailey Hayes opened by saying that wasmCloud 2.13 was built on `main` and that she would cut the release right after the call. The [v2.13.0 release](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.13.0) went out later that day. It is the first release published to crates.io. The project set up Rust's trusted publishing workflow for both the `wash` CLI and `wash-runtime` in [PR #6069](https://github.com/wasmCloud/wasmCloud/pull/6069), which finished a ticket on the [quarterly roadmap](/community/2026-09-30-community-meeting/). To check what you download, see [verify wasmCloud releases](/docs/verify-releases/).
+
+There was no release blog post yet, so Bailey toured the merged pull requests. This call is the follow-up to her live demo on the [November 25 call](/community/2026-11-25-community-meeting/), which ran out of time.
+
+### Workload Identity and Mutual TLS with SPIFFE
+
+The release has two named features, secret brokering and credential brokering, and both are built on workload identity. The host checks that a running workload's identity is what it expects. Only then will it broker anything for that workload.
+
+Bailey started with [PR #5992](https://github.com/wasmCloud/wasmCloud/pull/5992). Each PR in the stack now carries a diagram of the part it controls, which Frank Schaffa had suggested. Two ideas come from this PR:
+
+- **The workload owner.** A new WIT concept records who reconciles a workload, which gives it a stable, unique ID across all replicas. The docs cover this under [owner-qualified grants](/docs/kubernetes-operator/workload-security/#owner-qualified-grants).
+- **Mutual TLS via SPIFFE.** The host works out which peers it trusts. When a request comes in, it validates the caller's identity and whether that caller may talk to this workload. The same check applies to outbound requests. See [ingress TLS and client certificates](/docs/kubernetes-operator/workload-security/#ingress-tls-and-client-certificates) and [outbound client identity](/docs/kubernetes-operator/workload-security/#outbound-client-identity-mtls).
+
+The identity itself comes from [PR #5989](https://github.com/wasmCloud/wasmCloud/pull/5989). Bailey's example there uses AWS IAM, because it is the setup she sees most enterprises use. The reference for all of it is the [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity) section of the workload security page.
+
+### Credential Brokering: Nothing Goes Into the Sandbox
+
+Bailey called [PR #5990](https://github.com/wasmCloud/wasmCloud/pull/5990) the most interesting one to read, and explained the goal with an agent. Say you compile Codex to WebAssembly and run it as a workload, with tools like `grep` and `curl` compiled to Wasm as well. An agent with an LLM behind it is smart enough to try things you didn't intend, and it can be prompt injected. An attacker can tell it to send its credential to a URL the attacker controls. The fix is to make sure the secret never enters the sandbox. In Bailey's words, "you can't leak what you don't have."
+
+The flow in the PR's sequence diagram:
+
+1. A guest component is bound to a host that has the new broker API. The host and all of its plugins can use it.
+2. When the guest asks for a credential, the host checks policy. If the workload is allowed, a verifier checks the request and the host returns a grant. If not, the call fails.
+3. The broker does the handshakes with the token issuer, on the host's side.
+4. Substitution happens only on egress. The guest passes a placeholder wherever the API expects the credential, and the host inserts the real value as the request leaves.
+
+The new WIT package is `wasmcloud:credential-broker`. Bailey said it is easiest to think of it as an OAuth client. The name changed several times across the PRs, and she and Victor Adossi settled on this one. wasmCloud ships a host plugin that brokers credentials over HTTP. A plugin author can implement the same interface for another protocol and insert the credential at the right place for that protocol.
+
+The handshake needs signing and verification, so the release also adds a `wasmcloud:crypto` package. Bailey called that decision "maybe controversial." For now it holds only what credential brokering uses.
+
+### Placeholder Substitution for Any Secret
+
+[PR #5986](https://github.com/wasmCloud/wasmCloud/pull/5986) is the bottom of the stack. When a guest makes an HTTP request, the credential it holds is a generated placeholder. If that string leaks, it means nothing. The host swaps in the real value on the way out. The value doesn't have to be a brokered credential. It can be an API key or a personal access token that needs no exchange at all. You can try this locally with [`dev.secrets` in `wash dev`](/docs/wash/config/#devsecrets), and the [November 25 demo](/community/2026-11-25-community-meeting/) shows it blocking three exfiltration attempts.
+
+All of it is opt-in. If you don't use workload identity, credential brokering, or secret brokering, everything works as before. Bailey said opting in gets you to "a really nice zero trust secure platform for both agents and common workloads." For the current secrets model, see [secrets and configuration](/docs/kubernetes-operator/operator-manual/secrets-and-configuration/).
+
+### Audits with Claude and a Public Threat Model
+
+Bailey said the team has audited this work heavily with several Claude models. Because so much of the design follows existing standards, the audits went well. The new features are also written into wasmCloud's threat model, which the project built for its OpenSSF security self-assessment (see the [November 18 call](/community/2026-11-18-community-meeting/)). It is a STRIDE model with a Gemara [threat catalog](https://github.com/wasmCloud/wasmCloud/blob/main/docs/security/threat-catalog.yaml). The biggest threat to a multi-tenant host is still the confused deputy, and the catalog has new entries around spoofing and the confused deputy for these features. A concrete model of the system tells an LLM audit which surface to look at and where in the stack to look.
+
+Victor asked a "weird question": doesn't publishing that document show anyone who reads it where the vulnerabilities are?
+
+Bailey's answer drew on a blog post by Bobby Holley, the CTO of Firefox, written as AI-found vulnerabilities began to flood the industry. His thesis is that the days of bugs are numbered. Computers do what they are told, and code can be read. Finding vulnerabilities used to take pen tests, known exploits, fuzzing, and a lot of compute. Now a model can trace code paths and apply known exploits at a speed no person can match. So Bailey likes publishing the threat model: "I dare you to put your Claude at this." The project has a security reporting process for what people find.
+
+Victor agreed that security by obscurity is a worse idea than ever, because anyone can generate the same document from the repo. Frank added that reverse engineering makes obscurity pointless anyway, and that it is better to be transparent and make sure the known mechanisms are in place.
+
+### Can You Burn Down All the Bugs?
+
+Liam Randall raised the harder cases. People build capital assets meant to run for 25 or 50 years, and much of that code sits in critical infrastructure. He expects a bank with 50,000 Java applications to rewrite them with AI under team supervision, with side-by-side testing. He was skeptical about how the next couple of years will go, and said good architecture is "a big if with AI." Bailey had recently reviewed something he had built with AI and found design gaps he had missed.
+
+Bailey doesn't claim wasmCloud has no vulnerabilities. She knows of none, but said the probability is high, which is why she wants reports. She described the future as campaigns of AI fuzzing: burn the backlog down, then fuzz all new code continuously. The pieces that make that possible are the right language, the right architecture, and full disclosure of both. She relayed Victor's chat comment that the language should be one like Rust. She added stateless design and defense in depth.
+
+Frank said models find things but don't yet invent them, so he sees progress as asymptotic. Reacting quickly is what matters. He also said today's audits find the first level of vulnerability, and that systems thinking and strong architecture are what make software resilient at deeper levels. Bailey pointed out that wasmCloud inherits bugs from LLVM, libc, the Linux kernel, and Wasmtime. Her case for the component model is that it is a shared-nothing architecture. Components talk over strictly defined interfaces with clear data ownership, and one component can't read another's memory. That makes it both stronger and easier to audit.
+
+Victor warned against betting against the models. Labs improve them on purpose, he said, by turning usage into training environments and buying data to fix specific weaknesses. He also sees people rethinking the lowest layers. If you know your workload, you can skip most of a kernel and keep only device drivers, which can now be written with AI help. Bailey suggested a WASI OS and said drivers should be rewritten in embedded Rust. Frank noted a new NVIDIA driver written in Rust.
+
+Victor compared the pace of discovery to the shrinking island in Fortnite: people working in the same area find the same ideas within weeks of each other. Liam said the gap between an open source tool and a product, or a problem and a solution, keeps getting smaller as the models improve. Bailey gave the formal version from *Guns, Germs, and Steel*: discoveries cluster, and now they cluster faster.
+
+### Customizable Cache Backends in wash-runtime
+
+Victor showed [PR #5966](https://github.com/wasmCloud/wasmCloud/pull/5966), which merged into `wash-runtime` for 2.13. Until now the host kept loaded components in a disk cache with no way to replace it. The PR adds an interface so that anyone [building a custom host](/docs/runtime/building-custom-hosts/) can supply a cache.
+
+There are two traits:
+
+| Trait | What it caches | Main methods |
+| --- | --- | --- |
+| `Cache` | Compiled components | A name, get and put for compiled artifacts, reserved paths, and forgetting an engine's entries |
+| `OciCache` | Artifacts pulled from an [OCI registry](/docs/kubernetes-operator/operator-manual/private-registries/) | Get and put for artifacts, pulls, and registry credentials, plus maintenance |
+
+The name exists so that caches can be told apart, because the first thing people do with caches is layer and combine them. Reserved paths are there because caches are often disk-based. The `OciCache` methods let an embedder trigger a pull early to warm the cache. A type can implement both traits and be shared with an `Arc`, or the two can be separate. Bailey asked about the compilation cache, and Victor confirmed that `Cache` is the trait that covers it.
+
+If you do nothing, you get the defaults. The default cache uses Moka, as before, and there is a default `OciCache` too. Victor asked for feedback on the trait shape. Bailey summed it up: the host now has a pluggable cache layer for compiled artifacts and OCI layers, so there is a safe way to build something like a distributed cache.
+
+Bailey said many people fork wasmCloud, and changes to internals break them even when the public API holds. This release changed a lot of API. Her goal is that building your own host is easy and that hosts become a commodity. She has run a wasmCloud host inside a JVM.
+
+### Where Cached Credentials Go
+
+Frank asked about the `OciCache` method that stores registry credentials. Storing credentials is tricky, and he wanted to know what keeps them out of places they shouldn't be. Victor said that is left to the implementer, because the right answer differs per embedding. A host wired to a KMS can store everything there. An ephemeral host can use disk. The default keeps the disk-based behavior from before, and an embedder who wants more has to bring a safe place.
+
+Bailey added the design goal behind it: type everything strongly. The team tries not to pass credentials as strings. A secret is a zeroized secret type, and plugins that receive one know not to log it or put it in traces. That matters because every plugin has OpenTelemetry on by default (see [telemetry](/docs/kubernetes-operator/operator-manual/telemetry/)). The default implementation doesn't write credentials down. The repository also runs a secret scanner on every change. It flags test fixtures too, so tests have to generate their secrets. Yordis Prieto said that is where AI helps: it doesn't get annoyed by nitpicks, it just does the proper thing.
+
+Bailey also cleared up a common misunderstanding. wasmCloud ships more than one host. `wash dev` is a host built for local development, and it loads a workload from a file. `wash host`, called washlet internally because it works like a kubelet, is for production Kubernetes. See [cluster hosts](/docs/runtime/washlet/). Both use the same traits that Victor showed.
+
+### A WASI Preview 1 Shim for JCO
+
+Victor added a Preview 1 adapter to JCO in [jco#2594](https://github.com/bytecodealliance/jco/pull/2594). Preview 1 is one of the earliest WASI versions, and it works with core WebAssembly modules, not components. Existing Preview 1 hosts for the browser and Node.js are old or lightly maintained. The new `@bytecodealliance/preview1-shim` matches the shape of `preview2-shim` and `preview3-shim`. The default filesystem is in memory, and you can bring your own layer, such as the browser's origin private file system. It passes the WASI test suite, and Victor said it is faster than the alternatives.
+
+Bailey's summary of JCO: it is the one-stop shop for running TypeScript as a Wasm component, and for running a component in JavaScript environments, in browsers and on servers. Victor said Node.js and browsers are the main targets, and that JCO is also tested on Deno. For writing components in TypeScript, see the [TypeScript language guide](/docs/wash/developer-guide/language-support/typescript/).
+
+## WebAssembly News and Updates
+
+In **webassembly news** this week, [wasmCloud 2.13](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.13.0) shipped with SPIFFE workload identity, secret and credential brokering, pluggable cache backends, and its first crates.io release through trusted publishing. In the [Bytecode Alliance](https://bytecodealliance.org/), [JCO](https://github.com/bytecodealliance/jco) gained a WASI Preview 1 shim for Node.js and browsers, next to its existing Preview 2 and Preview 3 shims. The wider theme is AI-driven security review. Projects that publish a machine-readable threat model give both defenders and attackers the same map, and the [Component Model](https://component-model.bytecodealliance.org/) keeps the audited surface small because components share no memory.
+
+## What is wasmCloud?
+
+[wasmCloud](/) is a CNCF project for building applications out of [WebAssembly components](/docs/overview/workloads/components/) and running them across cloud, edge, and [Kubernetes](/docs/kubernetes-operator/) clusters. The [Wasm component model](/docs/overview/workloads/components/) lets you write business logic in Rust, Go, Python, TypeScript, C#, Java, and more. The platform supplies capabilities like HTTP, messaging, key-value storage, blob storage, secrets, and observability through [standard interfaces](/docs/overview/interfaces/) and a pluggable [host plugin](/docs/overview/hosts/plugins/) architecture backed by [Wasmtime](https://wasmtime.dev/). [`wash`](/docs/wash/) is the developer shell for building, running, deploying, and debugging. The [runtime operator](/docs/kubernetes-operator/) brings WebAssembly to Kubernetes, scheduling Wasm workloads the same way you schedule containers, with [WASI Preview 3](/blog/wasi-p3-on-wasmcloud/) support on by default. Every workload starts with no capabilities and gets only what it is granted, which makes wasmCloud a deny-by-default sandbox for untrusted code, AI agents included.
+
+## Topic Deep Dive: Identity and Credentials in an AI Sandbox
+
+Most descriptions of an **AI sandbox** stop at isolation: the agent can't touch the filesystem or the network unless you allow it. wasmCloud has had that since components start with nothing and receive each capability by grant, such as an [allow-list of hosts for outbound HTTP](/docs/kubernetes-operator/workload-security/#restricting-outbound-http-with-allowedhosts). The 2.13 release answers the next question, which is how to sandbox internal AI agents that need real credentials to do their work.
+
+The answer has three layers, and each PR in Bailey's tour is one of them:
+
+1. **Identity.** A workload gets a SPIFFE identity that the host holds and renews. The workload owner gives it a stable ID across replicas. Peers verify each other with mutual TLS. Docs: [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity).
+2. **Secret brokering.** The guest holds a placeholder. The host substitutes the real secret on egress, and only for the destination and route the secret was granted for. Docs: [`dev.secrets`](/docs/wash/config/#devsecrets).
+3. **Credential brokering.** For standards-based credentials, the host does the token exchange itself, based on the workload's identity. The guest never sees a token it could replay.
+
+Moving credentials into the host changes the threat model. A prompt-injected agent has nothing to leak, but the host now makes decisions for many tenants, and a bug there could attach one tenant's credential to another tenant's request. That is the confused deputy, and it is why the release updates the public threat catalog and why the team audits against it before shipping. The component model helps here: every call a component makes crosses the host through a typed interface, so the host knows which workload is asking. For a hands-on view of the placeholder flow, watch the [November 25 walkthrough](/community/2026-11-25-community-meeting/). For the design discussion that started it, see the [November 18 RFCs](/community/2026-11-18-community-meeting/) and the [zero trust security post](/blog/zero-trust-security/).
+
+## Who Should Watch This
+
+**Security and platform engineers working out how to sandbox AI agents** should watch the brokering tour from [5:05](https://youtu.be/VBVtu1zasU0?t=305) to [13:59](https://youtu.be/VBVtu1zasU0?t=839). **Maintainers deciding whether to publish a threat model** will want the debate that starts at [14:37](https://youtu.be/VBVtu1zasU0?t=877). **Teams embedding `wash-runtime` in their own host** should watch the cache traits from [35:36](https://youtu.be/VBVtu1zasU0?t=2136) and the credential storage question at [44:40](https://youtu.be/VBVtu1zasU0?t=2680). **JavaScript and TypeScript developers** can skip to the JCO Preview 1 shim at [50:35](https://youtu.be/VBVtu1zasU0?t=3035).
+
+## Up Next
+
+Bailey planned to publish wasmCloud 2.13 and its crates right after the call, with a release blog post to follow. She suggested featuring JCO again on the next call, including the new backends Victor has been adding. Victor asked for feedback on the `Cache` and `OciCache` traits from anyone embedding the runtime.
+
+{/* TODO: Link to next meeting page once created */}
+
+## Get Involved
+
+wasmCloud is a CNCF project and contributions are welcome. Join the community:
+
+- [GitHub](https://github.com/wasmcloud/wasmcloud) — star the repo and check out open issues
+- [Slack](https://slack.wasmcloud.com/) — join the conversation
+- [Community Meetings](https://wasmcloud.com/community/) — every Wednesday at 1:00 PM ET
+- [wasmCloud Blog](https://wasmcloud.com/blog/) — latest news and releases
+
+## Full Transcript
+
+Read the complete transcript with speaker labels and timestamps:
+
+**[Read the full transcript →](/community/2026-12-02-community-meeting-transcript/)**

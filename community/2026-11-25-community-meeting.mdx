@@ -1,0 +1,247 @@
+---
+date: '2026-11-25'
+title: 'Credential Brokering in a Sandbox for AI Agents: Secrets the Guest Never Holds, and an AMQP Plugin'
+description: 'A sandbox for AI agents that cannot leak secrets: a wasmCloud credential brokering demo in wash dev, plus an AMQP host component plugin for RabbitMQ.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - sandbox for ai agents
+  - ai agent sandbox
+  - sandboxing ai agents
+  - wasm sandbox
+  - webassembly kubernetes
+  - webassembly news
+  - deny-by-default
+  - credential brokering
+  - secret brokering
+  - workload identity
+  - spiffe
+  - jwt-svid
+  - prompt injection
+  - host component plugin
+  - amqp
+  - rabbitmq
+  - wasi p3
+  - tokio
+  - wash dev
+chapters:
+  - { seconds: 14, label: "Welcome and agenda" }
+  - { seconds: 40, label: "Shreya Deshannavar: an AMQP host component plugin" }
+  - { seconds: 69, label: "How a message flows: RabbitMQ, the plugin, handle-delivery" }
+  - { seconds: 157, label: "Three outcomes: ack, reject, and requeue then dead-letter" }
+  - { seconds: 270, label: "Demo: pub hello and pub reject" }
+  - { seconds: 323, label: "The plugin's WIT and Tokio's unstable mode" }
+  - { seconds: 387, label: "Workload lifecycle is what binds a plugin to the host" }
+  - { seconds: 436, label: "Rust 1.100, WASI P3 as a default target, cooperative threads" }
+  - { seconds: 559, label: "Host component plugins on the way to stable" }
+  - { seconds: 673, label: "What changed in the port: Tokio net to WASI sockets" }
+  - { seconds: 765, label: "Walkthrough: workload identity and secret brokering" }
+  - { seconds: 809, label: "The problem: the secret is inside the sandbox" }
+  - { seconds: 914, label: "A placeholder token instead of the secret" }
+  - { seconds: 956, label: "whoami: the host swaps in the real token on egress" }
+  - { seconds: 991, label: "Echoed responses come back as placeholders" }
+  - { seconds: 1029, label: "DELETE refused: destinations and routes in dev.secrets" }
+  - { seconds: 1083, label: "Exfiltration by header to an attacker host" }
+  - { seconds: 1186, label: "Exfiltration by body: no swapping in bodies" }
+  - { seconds: 1285, label: "Rotating a token with no restart" }
+  - { seconds: 1353, label: "The component is plain wstd" }
+  - { seconds: 1389, label: "Built on workload identity" }
+  - { seconds: 1439, label: "Production: no static API keys" }
+  - { seconds: 1522, label: "Mutual TLS and JWT-SVIDs" }
+  - { seconds: 1580, label: "Federated identity: AWS STS and SigV4" }
+  - { seconds: 1632, label: "Secret brokering vs. credential brokering" }
+  - { seconds: 1677, label: "The credential broker WIT interfaces" }
+  - { seconds: 1767, label: "TL;DR: a sandbox with a real identity, and brokering beyond HTTP" }
+image: https://i.ytimg.com/vi/bqRYlQCDXUY/maxresdefault.jpg
+duration: 1963
+showTitle: true
+slug: 2026-11-25-community-meeting
+speakers:
+  - bailey-hayes
+  - shreya-deshannavar
+  - aditya-salunkhe
+about: wasmCloud
+mentions:
+  - credentialBrokering
+  - workloadIdentity
+  - agentSandboxing
+  - SPIFFE
+  - promptInjection
+  - AMQP
+  - Tokio
+  - WASIPreview3
+---
+
+import YouTube from 'react-player/youtube';
+
+{/* Video hero — the whole point of this page */}
+
+<YouTube url="https://www.youtube.com/watch?v=bqRYlQCDXUY" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '1.5rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=bqRYlQCDXUY" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+The November 25, 2026 wasmCloud community call had two demos. Shreya Deshannavar showed an AMQP host component plugin that connects WebAssembly components to RabbitMQ. Bailey Hayes then walked through secret and credential brokering, the feature that makes wasmCloud a **sandbox for AI agents** that never holds a real API key: the guest sends a placeholder, and the host swaps in the secret on the way out. Her summary was "you can't leak what you don't have."
+
+{/* truncate */}
+
+## Key Takeaways
+
+- **The guest holds a placeholder, not the secret.** In Bailey's [`http-egress-secrets` example](https://github.com/wasmCloud/wasmCloud/tree/main/examples/http-egress-secrets), the component's `API_TOKEN` is a `wash_ph_` placeholder minted for the session. The host writes the real token into the request only when the destination and route match what [`dev.secrets`](/docs/wash/config/#devsecrets) allows
+- **Three exfiltration attempts, three failures.** A `DELETE` on a route that wasn't granted was refused. A request to an attacker's host went out with only the placeholder. A token copied into a request body stayed a placeholder, because the host doesn't rewrite bodies. Echoed responses are scrubbed too, so the guest can't read the secret back
+- **Rotation happens in the host.** Bailey replaced the token file while `wash dev` was running. The next request carried the new token, with no restart of the host or the component
+- **Secret brokering sits on workload identity.** Every brokered secret is tied to a [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity). In production that means a SPIFFE SVID for mutual TLS and a JWT-SVID for outbound requests, not a static API key
+- **Credential brokering goes one step further.** The host can exchange the JWT-SVID at AWS STS with `AssumeRoleWithWebIdentity` and re-sign the request with SigV4, so a component reaches S3 without an AWS key. New `wasmcloud:credential-broker` and `wasmcloud:crypto` WIT interfaces let plugins do the same
+- **An AMQP plugin built as a component.** Shreya's [amqp-host-plugin](https://github.com/shreya-d2604/amqp-host-plugin) delivers RabbitMQ messages to a component's `handle-delivery` export and maps its answer to ack, reject, or requeue. Shreya first wrote it as a native host plugin, then ported it to a [host component plugin](/docs/runtime/creating-host-component-plugins/) with Tokio's unstable mode
+- **Rust 1.100 opens the door to WASI P3 by default.** With WASI P3 stabilized in Rust 1.100, Bailey plans upstream Tokio work so that porting a native plugin to Wasm doesn't need extra flags. A vote to stabilize cooperative threads for WASI 0.3.3 was planned for the following week
+
+## Chapters
+
+- [0:14 — Welcome and agenda](https://youtu.be/bqRYlQCDXUY?t=14)
+- [0:40 — Shreya Deshannavar: an AMQP host component plugin](https://youtu.be/bqRYlQCDXUY?t=40)
+- [1:09 — How a message flows: RabbitMQ, the plugin, handle-delivery](https://youtu.be/bqRYlQCDXUY?t=69)
+- [2:37 — Three outcomes: ack, reject, and requeue then dead-letter](https://youtu.be/bqRYlQCDXUY?t=157)
+- [4:30 — Demo: pub hello and pub reject](https://youtu.be/bqRYlQCDXUY?t=270)
+- [5:23 — The plugin's WIT and Tokio's unstable mode](https://youtu.be/bqRYlQCDXUY?t=323)
+- [6:27 — Workload lifecycle is what binds a plugin to the host](https://youtu.be/bqRYlQCDXUY?t=387)
+- [7:16 — Rust 1.100, WASI P3 as a default target, cooperative threads](https://youtu.be/bqRYlQCDXUY?t=436)
+- [9:19 — Host component plugins on the way to stable](https://youtu.be/bqRYlQCDXUY?t=559)
+- [11:13 — What changed in the port: Tokio net to WASI sockets](https://youtu.be/bqRYlQCDXUY?t=673)
+- [12:45 — Walkthrough: workload identity and secret brokering](https://youtu.be/bqRYlQCDXUY?t=765)
+- [13:29 — The problem: the secret is inside the sandbox](https://youtu.be/bqRYlQCDXUY?t=809)
+- [15:14 — A placeholder token instead of the secret](https://youtu.be/bqRYlQCDXUY?t=914)
+- [15:56 — whoami: the host swaps in the real token on egress](https://youtu.be/bqRYlQCDXUY?t=956)
+- [16:31 — Echoed responses come back as placeholders](https://youtu.be/bqRYlQCDXUY?t=991)
+- [17:09 — DELETE refused: destinations and routes in dev.secrets](https://youtu.be/bqRYlQCDXUY?t=1029)
+- [18:03 — Exfiltration by header to an attacker host](https://youtu.be/bqRYlQCDXUY?t=1083)
+- [19:46 — Exfiltration by body: no swapping in bodies](https://youtu.be/bqRYlQCDXUY?t=1186)
+- [21:25 — Rotating a token with no restart](https://youtu.be/bqRYlQCDXUY?t=1285)
+- [22:33 — The component is plain wstd](https://youtu.be/bqRYlQCDXUY?t=1353)
+- [23:09 — Built on workload identity](https://youtu.be/bqRYlQCDXUY?t=1389)
+- [23:59 — Production: no static API keys](https://youtu.be/bqRYlQCDXUY?t=1439)
+- [25:22 — Mutual TLS and JWT-SVIDs](https://youtu.be/bqRYlQCDXUY?t=1522)
+- [26:20 — Federated identity: AWS STS and SigV4](https://youtu.be/bqRYlQCDXUY?t=1580)
+- [27:12 — Secret brokering vs. credential brokering](https://youtu.be/bqRYlQCDXUY?t=1632)
+- [27:57 — The credential broker WIT interfaces](https://youtu.be/bqRYlQCDXUY?t=1677)
+- [29:27 — TL;DR: a sandbox with a real identity, and brokering beyond HTTP](https://youtu.be/bqRYlQCDXUY?t=1767)
+
+## Meeting Notes
+
+### An AMQP Host Component Plugin for RabbitMQ
+
+Shreya Deshannavar demoed an AMQP host component plugin, a new capability for wasmCloud. AMQP gives two components a queue between them, so messages survive when the two aren't running at the same time. The code is in the [amqp-host-plugin](https://github.com/shreya-d2604/amqp-host-plugin) repository, a community plugin built on the [`amqprs`](https://crates.io/crates/amqprs) crate.
+
+In the demo, a small web UI published a message to a RabbitMQ queue called `demo-in`. RabbitMQ handed the message to the plugin, and the plugin called `handle-delivery` on a test component named `amqp-echo`. The echo component copied the message, published it back out, and returned an acknowledgement. Shreya described three outcomes:
+
+| Outcome | What the component returns | What the plugin does |
+| --- | --- | --- |
+| Success | Ack | The copy lands in `amqp-echo-out`, and the original leaves `demo-in` |
+| Reject | Reject (a spam message, for example) | The message goes straight to the dead-letter queue |
+| Failure | Nothing, because the connection dropped first | The message is requeued once. If it fails again, it is dead-lettered |
+
+A shell function named `pub` published test messages through RabbitMQ's HTTP API. `pub hello` raised the count on the output queue, and `pub reject` raised the count on the dead-letter queue.
+
+Shreya first wrote the plugin as a native [host plugin](/docs/runtime/creating-host-plugins/), then converted it to a [host component plugin](/docs/runtime/creating-host-component-plugins/). The plugin's WIT exports `wasmcloud:amqp` and `wasmcloud:host/workload-lifecycle`. Shreya called the lifecycle export the wrapper that attaches the plugin to the host. Bailey Hayes said she had never put it that way and would from now on. See [`wasmcloud:host/workload-lifecycle`](/docs/runtime/creating-host-component-plugins/#wasmcloudhostworkload-lifecycle) for what the export does.
+
+### Porting a Native Plugin to Wasm with Tokio
+
+The conversion needed Tokio's unstable mode (`tokio_unstable`) to compile for WebAssembly. Shreya got stuck at first and asked Aditya Salunkhe, who pointed her to it. Aditya said the main code change was moving Tokio's `net` library over to WASI sockets. The native version had used a different client library, and they picked `amqprs` because it depends on Tokio. Shreya said the rest of the changes were medium-sized, and she used Claude to help understand the conversion.
+
+Bailey plans to make this easier. She has talked with Alice, one of the Tokio maintainers (`Darksonn` on GitHub), about upstream work. Rust 1.100 stabilized WASI P3, which the team had been waiting on since the [October 7 roadmap call](/community/2026-10-07-community-meeting/), so dependencies can now add a `cfg` for it. Bailey wants to make P3 a default target in Tokio and fill in what was missing. That also depends on cooperative threads, which she hoped to bring to a stabilization vote the following week for the WASI 0.3.3 release. Aditya asked whether this would become a default feature with P3. Bailey said yes, slowly, because stabilization takes time. For the current state, see [WASI P3 on wasmCloud](/blog/wasi-p3-on-wasmcloud/).
+
+Bailey's goal is one path with two endings. You start with a native host plugin, write real Rust unit tests, and prove that it works. Native is usually faster but isn't sandboxed. You can then build the same code as a WebAssembly component. She suggested adding the Tokio steps to an FAQ in the meantime. For choosing between the two, see [host plugins](/docs/overview/hosts/plugins/) and [plugin or service?](/docs/recipes/plugin-or-service/).
+
+### Host Component Plugins on the Way to Stable
+
+Aditya said this was the first time someone had demoed building a host component plugin on the call. Bailey called host component plugins one of wasmCloud's biggest features of the year. It took about three months to build and is still a non-default feature. The list of plugins built this way now includes AMQP, the Couchbase plugins that Bailey and Jeremy Fleitz published in [awesome-wasmcloud](https://github.com/wasmCloud/awesome-wasmcloud) (first shown on the [September 16 call](/community/2026-09-16-community-meeting/)), and a secret provider plugin from Jeremy. Bailey said one or two more would be enough to call the feature stable.
+
+### The Problem: Secrets Inside the Sandbox
+
+Bailey then gave a walkthrough of her work on workload identity and secret brokering, which she introduced as RFCs on the [November 18 call](/community/2026-11-18-community-meeting/). She ran the [`http-egress-secrets` example](https://github.com/wasmCloud/wasmCloud/tree/main/examples/http-egress-secrets) in `wash dev` with two mock servers. One was "Acme API," the service the component is meant to call. The other was an attacker's collector on the same host and a different port.
+
+Most examples call an API the way conventional software does. The component reads a secret, often from an environment variable, attaches it to a header, and sends the request. wasmCloud will keep supporting that. The downside is that the secret is now inside the sandbox. A bad dependency, a log line that prints the environment, or an agent that has been talked into sending the key somewhere else can all leak it. That last case is [prompt injection](/blog/zero-trust-security/), and it is the reason people want a sandbox for AI agents in the first place.
+
+### A Placeholder Instead of the Secret
+
+With secret brokering, the component asked for its environment and got an `API_TOKEN` that was a wasmCloud placeholder, a long random string minted for the session. The demo then ran a series of requests:
+
+| Request | What happened |
+| --- | --- |
+| `whoami` to Acme API | The host swapped the placeholder for the real bearer token on egress. Acme received a live, valid token |
+| `echo` to Acme API | Acme echoed the token back in its response. The host swapped it back, so the guest saw only the placeholder |
+| `DELETE` on another route | Refused. The HTTP request was denied because the secret was granted only for `GET /v1` |
+| Exfiltrate by header to the attacker | The destination wasn't one the secret may go to, so the attacker got no token |
+| Exfiltrate by body to the attacker | The request went out, and the attacker got only the placeholder |
+| Rotate the token, then `echo` | The next request carried the new token. Nothing was restarted |
+
+The grants come from the project's `.wash/config.yaml`. A [`dev.secrets`](/docs/wash/config/#devsecrets) entry names the environment variable, the file that holds the real value, the destinations it may be sent to, and the routes it may be sent on. The host checks both the destination and the route before it substitutes anything. Bailey pointed out that she had also allowed the attacker's port in the workload's [network allow-list](/docs/wash/developer-guide/network-access-and-socket-isolation/) for the demo. Normally that layer would have stopped the request first.
+
+The host doesn't swap placeholders in request bodies. Bailey said tokens travel in headers, and the host streams bodies. She doesn't want to buffer and scan them, though she is open to being persuaded. For rotation, `wash dev` watches the secret file and serves the current value, so the guest never has to handle rotation itself.
+
+The component in the demo is plain `wstd`. Nothing in its code knows about brokering or special authentication. Bailey's summary: as long as the sandbox is never given a secret, "you can't leak what you don't have."
+
+### From a Secret File to Workload Identity
+
+The file-based secret is the `wash dev` version. In a cluster the value would come from a Kubernetes secret (see [secrets and configuration](/docs/kubernetes-operator/operator-manual/secrets-and-configuration/)), but that is still a static key. Bailey compared it to wasmCloud's CI, which no longer uses personal access tokens. A static API key isn't insecure, she said, but production workloads can do better.
+
+The better option is [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity). The operator knows which workload is doing the work, and the host holds a SPIFFE SVID for it. That gives mutual TLS in both directions: for callers coming in and for requests going out. For outbound HTTP, the host attaches a JWT-SVID. Every brokered secret is tied to a workload identity, which is how the host knows a substitution is valid. The work is in [PR #5989](https://github.com/wasmCloud/wasmCloud/pull/5989), part of a stack of PRs tracked in the [workload identity issue (#5653)](https://github.com/wasmCloud/wasmCloud/issues/5653). See also [outbound client identity (mTLS)](/docs/kubernetes-operator/workload-security/#outbound-client-identity-mtls).
+
+### Secret Brokering vs. Credential Brokering
+
+Bailey separated two features:
+
+- **Secret brokering** is the placeholder exchange from the demo. It works for any secret: an API key, a personal access token, a bearer token.
+- **Credential brokering** is for standards-based identity. The host understands the protocol, gets the right token at the right time for the workload's identity, and does the exchange on egress.
+
+Her example of the second was AWS. To reach an S3 bucket with AWS account roles, the host trades the JWT-SVID at AWS STS through `AssumeRoleWithWebIdentity`, then re-signs the request with SigV4. The guest never sees an AWS credential.
+
+The WIT for this is in [PR #5990](https://github.com/wasmCloud/wasmCloud/pull/5990), under the [credential and secret brokering RFC (#6007)](https://github.com/wasmCloud/wasmCloud/issues/6007). It revises `wasmcloud:secrets` and adds an interface that fetches a token on the host's side, plus signer and verifier interfaces. Bailey was still deciding on the name. It started as `wasmcloud:broker/client` and was `http-client` at the time of the call. She said it is really an OAuth client, but she kept the name generic. She also promised to slim down the PR text for human readers.
+
+### Every Interface Transits the Host
+
+Bailey closed with the reason this works for WebAssembly components. Every API and every plugin interface crosses the host, so the host sees each capability grant. Brokering isn't limited to HTTP. A plugin such as Shreya's AMQP plugin could use the broker types and do the same substitution for its own protocol, because each plugin knows where a secret belongs in its domain. Bailey contrasted this with proxy-based approaches, which sit in the middle of the network and can't tell what is a secret or who it came from unless mutual TLS is set up through the whole stack. The feature is opt-in: a workload uses it by importing the interfaces.
+
+## WebAssembly News and Updates
+
+In **webassembly news** this week, Rust 1.100 is out with WASI P3 stabilized as a target, which lets crates such as [Tokio](https://tokio.rs/) add P3 support behind a `cfg` without nightly flags. The [WASI](https://wasi.dev/) subgroup is close to a vote on stabilizing cooperative threads for WASI 0.3.3, which would let more native async Rust compile to components unchanged. In wasmCloud, [host component plugins](/docs/runtime/creating-host-component-plugins/) gained a community-built AMQP plugin, and the workload identity and credential brokering PRs that became [wasmCloud 2.13](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.13.0) were in review.
+
+## What is wasmCloud?
+
+[wasmCloud](/) is a CNCF project for building applications out of [WebAssembly components](/docs/overview/workloads/components/) and running them across cloud, edge, and [Kubernetes](/docs/kubernetes-operator/) clusters. The [Wasm component model](/docs/overview/workloads/components/) lets you write business logic in Rust, Go, Python, TypeScript, C#, Java, and more. The platform supplies capabilities like HTTP, messaging, key-value storage, blob storage, secrets, and observability through [standard interfaces](/docs/overview/interfaces/) and a pluggable [host plugin](/docs/overview/hosts/plugins/) architecture backed by [Wasmtime](https://wasmtime.dev/). [`wash`](/docs/wash/) is the developer shell for building, running, deploying, and debugging. The [runtime operator](/docs/kubernetes-operator/) brings WebAssembly to Kubernetes, scheduling Wasm workloads the same way you schedule containers, with [WASI Preview 3](/blog/wasi-p3-on-wasmcloud/) support on by default. Every workload starts with no capabilities and gets only what it is granted, which makes wasmCloud a deny-by-default sandbox for untrusted code, AI agents included.
+
+## Topic Deep Dive: A Sandbox for AI Agents That Can't Leak Secrets
+
+A **sandbox for AI agents** has two jobs. The first is limiting what the agent can reach. wasmCloud does that with deny-by-default capabilities: a component gets [`wasi:http` with an allow-list of hosts](/docs/wash/developer-guide/network-access-and-socket-isolation/) and nothing else unless it is granted. The second job is harder. An agent needs credentials to do useful work, and an agent that holds a credential can be talked into giving it away. An allow-list doesn't help when the attacker's endpoint is on an allowed host, or when a trusted service is compromised later.
+
+Secret brokering removes the credential from the sandbox. The guest sends a placeholder, and the host substitutes the real value only when the destination and the route match the grant. This demo showed four separate properties. The secret is bound to a destination. It is bound to a route, so a `GET` grant can't be used for a `DELETE`. Responses are scrubbed, so an API that echoes headers can't hand the secret back. And rotation is the host's job, which means a compromised component has nothing long-lived to steal. Because the component code doesn't change, you can write it against [`dev.secrets` in `wash dev`](/docs/wash/config/#devsecrets) and deploy it to a host that brokers real credentials.
+
+Credential brokering applies the same idea to identity standards. With [workload identity](/docs/kubernetes-operator/workload-security/#workload-identity), a workload has a SPIFFE identity that the host holds on its behalf, and the host can exchange it for cloud credentials at request time. That removes static API keys from the cluster as well as from the guest. To see the 2.13 pull requests explained one by one, watch the [December 2 call](/community/2026-12-02-community-meeting/). For how the sandbox layers fit together on Kubernetes, read [workload security](/docs/kubernetes-operator/workload-security/).
+
+## Who Should Watch This
+
+**Security engineers evaluating how to sandbox AI agents** should start with the problem statement at [13:29](https://youtu.be/bqRYlQCDXUY?t=809) and the exfiltration attempts from [18:03](https://youtu.be/bqRYlQCDXUY?t=1083) to [21:25](https://youtu.be/bqRYlQCDXUY?t=1285). **Platform engineers planning workload identity on Kubernetes** will want the production discussion at [23:59](https://youtu.be/bqRYlQCDXUY?t=1439) and the AWS STS flow at [26:20](https://youtu.be/bqRYlQCDXUY?t=1580). **Rust developers building wasmCloud plugins** should watch Shreya's AMQP demo from [0:40](https://youtu.be/bqRYlQCDXUY?t=40) and the Tokio discussion at [7:16](https://youtu.be/bqRYlQCDXUY?t=436).
+
+## Up Next
+
+Bailey planned to keep landing the stack of workload identity and credential brokering PRs, slim down the WIT documentation, and pick up the upstream Tokio work for WASI P3 after the US Thanksgiving break. The cooperative threads vote for WASI 0.3.3 was planned for the following week.
+
+**Next call:** [wasmCloud 2.13 Tour: Workload Identity and Credential Brokering for the AI Sandbox, Pluggable Caches](/community/2026-12-02-community-meeting/)
+
+## Get Involved
+
+wasmCloud is a CNCF project and contributions are welcome. Join the community:
+
+- [GitHub](https://github.com/wasmcloud/wasmcloud) — star the repo and check out open issues
+- [Slack](https://slack.wasmcloud.com/) — join the conversation
+- [Community Meetings](https://wasmcloud.com/community/) — every Wednesday at 1:00 PM ET
+- [wasmCloud Blog](https://wasmcloud.com/blog/) — latest news and releases
+
+## Full Transcript
+
+Read the complete transcript with speaker labels and timestamps:
+
+**[Read the full transcript →](/community/2026-11-25-community-meeting-transcript/)**
