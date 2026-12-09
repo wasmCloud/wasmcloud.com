@@ -20,7 +20,8 @@
  *
  * The right-hand hexagon composition is the element that varies per release
  * (2.9 used an isometric cluster, 2.10 two sparse hexagons, 2.11 concentric
- * rings). Edit `composition()` for a new release; leave the lockup, numeral
+ * rings, 2.12 a hexagon lattice, 2.13 a linked chain). Edit `composition()`
+ * for a new release; leave the lockup, numeral
  * metrics, and pill row alone so the series stays recognisable.
  *
  * Usage:
@@ -124,28 +125,46 @@ function hex(cx, cy, r) {
  * 0.09-0.24) so the lockup and numeral keep the contrast.
  */
 function composition() {
-  const R = 118; // cell radius: width R*sqrt(3) = 204.4, height 236
-  const dx = R * Math.sqrt(3);
-  const dy = R * 1.5;
-  const originX = 1500;
-  const originY = 238;
-  const cells = [];
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col < 5; col++) {
-      const cx = originX + col * dx + (row % 2 ? dx / 2 : 0);
-      const cy = originY + row * dy;
-      if (cx - R > W + R || cy - R > H) continue;
-      cells.push(
-        `  <polygon points="${hex(cx, cy, R)}" fill="none" stroke="#00c389" stroke-opacity="0.20" stroke-width="2"/>\n` +
-          `  <polygon points="${hex(cx, cy, R * 0.46)}" fill="url(#tealFill)" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>`,
-      );
-    }
-  }
-  // A soft wash behind the lattice, so it reads as one field rather than a
-  // scatter, and one larger ring anchoring it to the right edge.
+  // 2.13 is the workload-identity release, so the figure is a chain of trust:
+  // three linked cells along a rising diagonal, each carrying an inner core,
+  // joined by the strokes that pass a credential along. 2.9 used an isometric
+  // cluster, 2.10 two sparse hexagons, 2.11 concentric rings, 2.12 a lattice.
+  const nodes = [
+    { x: 1606, y: 858, r: 132 },
+    { x: 1880, y: 600, r: 222 },
+    { x: 2154, y: 342, r: 132 },
+  ];
+  // Each link spans only the gap between two cells, stopping at the boundary
+  // of each, so it reads as a join rather than a line drawn across the figure.
+  const links = nodes
+    .slice(0, -1)
+    .map((from, i) => {
+      const to = nodes[i + 1];
+      const ux = to.x - from.x;
+      const uy = to.y - from.y;
+      const len = Math.hypot(ux, uy);
+      const [nx, ny] = [ux / len, uy / len];
+      const x1 = from.x + nx * from.r;
+      const y1 = from.y + ny * from.r;
+      const x2 = to.x - nx * to.r;
+      const y2 = to.y - ny * to.r;
+      return `  <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#00c389" stroke-opacity="0.34" stroke-width="3"/>`;
+    })
+    .join('\n');
+  const cells = nodes
+    .map(
+      ({ x, y, r }) =>
+        `  <polygon points="${hex(x, y, r)}" fill="none" stroke="#00c389" stroke-opacity="0.34" stroke-width="3"/>\n` +
+        `  <polygon points="${hex(x, y, r * 0.66)}" fill="none" stroke="#00c389" stroke-opacity="0.18" stroke-width="2"/>\n` +
+        `  <polygon points="${hex(x, y, r * 0.38)}" fill="url(#tealFill)" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>`,
+    )
+    .join('\n');
+  // A soft wash behind the chain so it reads as one field, and one wide ring
+  // anchoring the figure to the right edge, as the series has since 2.11.
   return `
   <polygon points="${hex(1880, 600, 520)}" fill="#ffffff" fill-opacity="0.022"/>
-${cells.join('\n')}
+${links}
+${cells}
   <polygon points="${hex(1880, 600, 560)}" fill="none" stroke="#00c389" stroke-opacity="0.16" stroke-width="3"/>`;
 }
 
