@@ -5,7 +5,7 @@ import YouTube from 'react-player/youtube';
 // Markdown links to local files (e.g. `[full size](./images/x.webp)`) compile to
 // hashed `/assets/...` URLs. Docusaurus's <Link> treats them as internal routes
 // and, with `trailingSlash: true`, emits `/assets/files/x-<hash>.webp/`, which
-// Netlify still serves, so crawlers index a duplicate URL. The `pathname://`
+// the site still serves, so crawlers index a duplicate URL. The `pathname://`
 // prefix marks the link as non-route so it is emitted exactly as-is.
 const ASSET_HREF_RE = /^\/assets\//;
 

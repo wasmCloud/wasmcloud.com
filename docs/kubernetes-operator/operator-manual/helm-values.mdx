@@ -412,9 +412,30 @@ runtime:
 
 `allowed` defaults to `[]`, which **permits no `hostPath` volume at all** — a fail-closed grant like a plugin's `allowedHosts`. The host judges canonical paths, so `..` segments and symlinks cannot escape an allowed directory, and it refuses its own credential, CA, cache, and config paths, kernel filesystems, and the scratch root even inside one. Every workload on the host may mount any allowed directory, so this bounds the host's exposure rather than separating workloads; see [Host filesystem access](../workload-security.mdx#host-filesystem-access). The chart does not expose `--reserved-host-path`; set it through [`extraArgs`](#runtimehostgroupsenv-envfrom-and-extraargs) if you need to reserve more.
 
+### `runtime.hostGroups[].pluginHostPaths`
+
+Node directories a **host component plugin's** `hostPath` volume may lie within (since 2.12.3).
+
+```yaml
+runtime:
+  hostGroups:
+    - name: default
+      pluginHostPaths:
+        allowed:
+          - /opt/models
+```
+
+`allowed` defaults to `[]`, which permits no node `hostPath` on a plugin at all. This is a different grant from [`hostPaths`](#runtimehostgroupshostpaths) above and the two are not interchangeable: `hostPaths.allowed` names paths **inside the host container** that a *workload* may mount, while these are paths **on the node** that the chart may turn into a Pod `hostPath` volume for a plugin. A plugin volume outside the list fails `helm template` with the plugin named, and the `hostPath` must be a directory (`type` unset, `Directory`, or `DirectoryOrCreate`), since the host opens every plugin volume as one.
+
+A node `hostPath` hands the host container, and through it the plugin, a directory on the node — so prefer a `configMap`, `secret`, `persistentVolumeClaim` or `csi` source and leave this list empty where you can.
+
 ### `runtime.hostGroups[].scratchRoot`
 
-Where ephemeral (`emptyDir`-style) volumes live (since 2.11.0), rendered as `--scratch-root`. Empty, the default, puts them in `wasmcloud-scratch` under the container's temp directory. A workload's scratch is removed when it stops, and a starting host clears what dead hosts left behind.
+Where ephemeral (`emptyDir`-style) volumes live (since 2.11.0), rendered as `--scratch-root`. Empty, the default, puts them in `wasmcloud/scratch` under the host user's cache directory — `/tmp/.cache/wasmcloud/scratch` with the chart's default `HOME` — which in 2.13.0 replaced `wasmcloud-scratch` in the container's temp directory, so that another user on the machine cannot reach a workload's scratch. A workload's scratch is removed when it stops, and a starting host clears what dead hosts left behind.
+
+On Unix the root must be a real directory, not a symlink, owned by the host user and with no group or other permissions. The host does not check the parent directory, so pick one other users cannot modify. Point it at a *private* directory under a mounted volume, not at the mount point itself. When that volume is persistent, keep the chart's default `podSecurityContext.fsGroupChangePolicy: OnRootMismatch` (added in 2.13.0): a recursive `fsGroup` relabel on remount would add group permissions to scratch the host expects to be private. A storage driver that manages ownership itself has to preserve those permissions.
+
+The chart refuses a `scratchRoot` that would collide with a mount rather than leaving the host to discover it: since 2.12.3 one inside or around a plugin volume directory, and since 2.13.0 one that sits at a host group `volumeMounts` path or at a built-in writable mount (`/tmp`, `/oci-cache`). Choose a private child directory under a mounted volume instead.
 
 ### `runtime.hostGroups[].wasmProposals`
 
@@ -704,7 +725,7 @@ One declaration block configures host plugins of both kinds (since 2.9.0): nativ
 - **`allowedHostLoopbackPorts`**: ports the plugin may reach on the machine's loopback through `host.wasmcloud.internal` (since 2.10.0). A two-key grant like the workload field of the same name: inert unless the host also runs with `--allow-host-loopback`. Enforced in either `socketEgress` mode.
 - **`ports`**: ports a plugin may bind (`name` and `port`, optional `protocol` and `bind`; since 2.10.0). Entries with a `bind` address are reserved in the host's port table at load, and unspecified or loopback `bind` addresses are rejected. The per-plugin `publish` field is not yet supported and is rejected. (Unrelated to [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports), which are pod container ports.)
 - Component-plugin-only fields: `maxRestarts`, `digest` (an OCI digest pin).
-- **`volumes` / `volumeMounts`**: not supported by the chart. An entry carrying either one fails rendering with a message naming the plugin, rather than starting a plugin with no filesystem. The `wash host` config file accepts them since 2.12.2 — see [Host directories a plugin can read](../../runtime/creating-host-component-plugins.mdx#host-directories-a-plugin-can-read).
+- **`volumes` / `volumeMounts`**: directories the plugin can read, rendered by the chart since 2.12.3 (in 2.12.2 an entry carrying either one failed rendering, and the fields reached only `wash host` and `wash dev`). Component entries only. A volume is an ordinary Pod volume source — `configMap`, `secret`, `persistentVolumeClaim`, `csi`, `emptyDir` and the rest, but not `gitRepo` or `flexVolume`, which can run commands on the node — and the chart mounts it into the host container under `/var/lib/wasmcloud/host-plugin-volumes/<id>/<name>`, which is the path the generated config names. A node `hostPath` additionally has to sit inside [`pluginHostPaths.allowed`](#runtimehostgroupspluginhostpaths). The host container's mount mirrors the plugin's: it is read-only only when every `volumeMounts` entry for that volume sets `readOnly: true`, so the host container gets no more access than the plugin. See [Host directories a plugin can read](../../runtime/creating-host-component-plugins.mdx#host-directories-a-plugin-can-read) for the full rule list and the refusals `helm template` raises.
 
 :::warning[Backend addresses belong here]
 The multiplexed keyvalue, blobstore, messaging, and postgres plugins now claim their address keys — `url`, `root`, `prefix` for keyvalue, `url` and `root` for blobstore, `url` for messaging, `url` for a named postgres entry — so under the default `workloadConfig: deny` a workload manifest that sets one is refused at deploy. Declare them here instead. Put them under `bindings.<label>.config` rather than the entry's own `config` when workloads must stay apart: a `root` or `prefix` on the entry's `config` is one store shared by every workload binding that label. [Operator-owned backend addresses](../host-interface-configuration.mdx#operator-owned-backend-addresses) has the full migration.
@@ -779,6 +800,22 @@ Two constraints to know before designing around this. Only `plugins` entries and
 ### `runtime.hostGroups[].wasmcloudNatsUrl`
 
 The default NATS address for the [`wasmcloud:nats` plugin's](../host-interface-configuration.mdx#wasmcloudnats) per-workload connections (since 2.9.0; rendered as `--wasmcloud-nats-url`). Empty means the group's data NATS URL and its TLS settings; when set, the data plane's TLS does not carry over. The inherited bundle is address and TLS only, never credentials; provide credentials through the plugin's `plugins` entry.
+
+### `runtime.hostGroups[].http.tls.reloadInterval`
+
+How often the host re-reads its serving certificate and key, so a rotated Secret is picked up without a restart (since 2.13.0). Defaults to `30s` when the key is absent; set it empty to read the files once at startup. It accepts what [`wash host --tls-reload-interval`](../../wash/commands.mdx#wash-host) accepts, with a minimum of `1s`.
+
+New connections use the replacement files and existing connections keep what they started with. A set that fails to load is logged and the previous configuration kept. The chart mounts the Secret as a directory so kubelet can publish updates atomically.
+
+:::note[Chart TLS is server-only]
+The chart renders `--tls-cert-path` and `--tls-key-path`, but no `--tls-ca-path`, so a host group's HTTP listener never asks clients for a certificate — and since the host strips `X-Workload-Id` from any request without a verified client certificate, it strips it from every request on a chart-deployed host. Mutual TLS needs the flag through [`extraArgs`](#runtimehostgroupsenv-envfrom-and-extraargs) with the CA bundle mounted via [`volumes`/`volumeMounts`](#runtimehostgroupsvolumes-volumemounts-and-ports); the flag takes no environment variable, so `runtime.env` cannot set it. The reload interval governs the serving certificate either way, and a CA supplied that way too.
+
+Note also that `reloadInterval` is only read when `global.tls.enabled`, the host group's `http.enabled`, and `http.tls.enabled` are all on.
+:::
+
+:::note[Pinned host images ignore it]
+The chart passes this as an environment setting, so a host image older than 2.13.0 — one pinned through `runtime.image.tag` or `hostGroups[].image` — ignores it and still reads its certificate once at startup.
+:::
 
 ### `runtime.hostGroups[].http.tls.certificate.generate.ipAddresses`
 

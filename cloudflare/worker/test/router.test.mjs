@@ -1,6 +1,6 @@
 // node --test worker/test/router.test.mjs
 // The matching semantics, pinned against behaviour observed on production.
-// Needs worker/routes.generated.json: run `make cf` (or netlify2cf.py) first.
+// Needs worker/routes.generated.json: run `make cf` (or routes2json.py) first.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -98,7 +98,7 @@ test('every rule is a redirect the engine implements', () => {
   }
 });
 
-test('headers: every matching block applies, globs reach nested paths', () => {
+test('headers: every matching block applies, and a prefix reaches nested paths', () => {
   const names = (path) => headersFor(table.headers, path).map(([n]) => n.toLowerCase()).sort();
   const page = names('/docs/overview/');
   for (const n of ['x-frame-options', 'x-content-type-options', 'referrer-policy',
@@ -106,12 +106,26 @@ test('headers: every matching block applies, globs reach nested paths', () => {
     assert.ok(page.includes(n), n);
   }
   assert.ok(!page.includes('content-type'));
-  assert.ok(names('/docs/glossary.md').includes('content-type'));
-  assert.ok(names('/docs/wash/developer-guide/index.md').includes('content-type'));
-  assert.ok(!names('/blog/post.md').includes('content-type'));
+  // No rule relabels Markdown: the Worker serves it as text/markdown.
+  assert.ok(!names('/docs/glossary.md').includes('content-type'));
+  assert.ok(!names('/docs/wash/developer-guide/index.md').includes('content-type'));
+  assert.ok(names('/assets/js/main.a1143984.js').includes('cache-control'));
+  assert.ok(!page.includes('cache-control'));
 });
 
-test('the CSP from netlify.toml is one line with single spaces', () => {
+test('headers: a glob pattern reaches nested paths and nothing else', () => {
+  // What routes2json.py writes for `for = "/docs/*.md"`. routes.toml has no
+  // glob block today, so the table cannot exercise this.
+  const blocks = [{ glob: '^/docs/.*\\.md$', headers: [['X-Test', '1']] }];
+  const hit = (path) => headersFor(blocks, path).length === 1;
+  assert.ok(hit('/docs/glossary.md'));
+  assert.ok(hit('/docs/wash/developer-guide/index.md'));
+  assert.ok(!hit('/blog/post.md'));
+  assert.ok(!hit('/docs/glossary.mdx'));
+  assert.ok(!hit('/docs/glossary/'));
+});
+
+test('the CSP from routes.toml is one line with single spaces', () => {
   const csp = headersFor(table.headers, '/').find(([n]) => n === 'Content-Security-Policy-Report-Only')[1];
   assert.ok(csp.startsWith("default-src 'self'; script-src 'self' 'unsafe-inline' https://"));
   assert.ok(!/\s{2,}|\n/.test(csp));

@@ -1,25 +1,23 @@
-"""Translate the Netlify routing rules into the Cloudflare Worker's table.
+"""Translate cloudflare/routes.toml into the Cloudflare Worker's table.
 
-`netlify.toml` (its `redirects` array and `[[headers]]` blocks) and
-`static/_headers` stay the single source of truth for routing: Netlify reads
-them directly, and this turns the same files into
+`routes.toml` (its `redirects` array and `[[headers]]` blocks) is the single
+source of truth for routing. This turns it into
 cloudflare/worker/routes.generated.json, which worker/src/index.js imports.
-Edit the Netlify files, never the JSON; `make cf` reruns this.
+Edit routes.toml, never the JSON; `make cf` reruns this.
 
-Why a table in the Worker and not a Cloudflare `_redirects` file: the two
-formats share a name and little else. The rules here use the force flag, rules
-scoped to one hostname (docs.wasmcloud.com), unforced rules that yield to a
-file (/docs is a page, although a rule names it), and /x and /x/ matching
-interchangeably. Cloudflare's file has none of those, and its `_headers` file
-does not reach Worker-generated responses.
+Why a table in the Worker and not a Cloudflare `_redirects` file: the rules
+here use the force flag, rules scoped to one hostname (docs.wasmcloud.com),
+unforced rules that yield to a file (/docs is a page, although a rule names
+it), and /x and /x/ matching interchangeably. Cloudflare's file has none of
+those, and its `_headers` file does not reach Worker-generated responses.
 
 This script refuses anything it cannot place. A rule that is silently dropped
-is a URL that silently changes behaviour at cutover, so every unsupported
-construct exits non-zero and names the rule.
+is a URL that silently changes behaviour, so every unsupported construct exits
+non-zero and names the rule.
 
-    python3 scripts/netlify2cf.py --check        # parse and summarise, write nothing
-    python3 scripts/netlify2cf.py --assets DIR   # write worker/routes.generated.json,
-                                                 # with DIR's files and Markdown twins
+    python3 scripts/routes2json.py --check        # parse and summarise, write nothing
+    python3 scripts/routes2json.py --assets DIR   # write worker/routes.generated.json,
+                                                  # with DIR's files and Markdown twins
 
 Needs Python 3.11 or later (tomllib).
 """
@@ -31,7 +29,7 @@ import sys
 try:
     import tomllib
 except ModuleNotFoundError:
-    sys.exit("netlify2cf: needs Python 3.11 or later (tomllib). "
+    sys.exit("routes2json: needs Python 3.11 or later (tomllib). "
              "Run it with a newer interpreter: make cf PYTHON=python3.12")
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # cloudflare/
@@ -39,26 +37,21 @@ _REPO = os.path.dirname(_ROOT)
 P = lambda *parts: os.path.join(_ROOT, *parts)
 
 OUT = P("worker", "routes.generated.json")
-NETLIFY_TOML = os.path.join(_REPO, "netlify.toml")
-HEADERS_FILE = os.path.join(_REPO, "static", "_headers")
+ROUTES_TOML = P("routes.toml")
 
 # The hostname the site lives on, and the other hostnames attached to the same
-# Netlify site. A rule may be scoped to one of them; `www` is not here because
-# Netlify redirects it to the primary domain before any rule runs.
+# Worker. A rule may be scoped to one of them; `www` is not here because the
+# Worker redirects it to the primary domain before any rule runs.
 PRIMARY = "wasmcloud.com"
 HOSTS = ["wasmcloud.com", "docs.wasmcloud.com"]
 
 # What the Worker's engine implements. 200 rewrites, 404 rules and anything
-# else Netlify accepts would need code there first; none are in use.
+# else would need code there first; none are in use.
 STATUSES = {301, 302, 303, 307, 308}
 RULE_KEYS = {"from", "to", "status", "force"}
-# Top-level netlify.toml tables this script knows are irrelevant to routing.
-# Anything else is refused, so a new [[edge_functions]] or [[plugins]] block
-# cannot slip past unnoticed.
-KNOWN_TOP = {"redirects", "headers", "build"}
-# build.processing.html.pretty_urls is implemented by the Worker (see
-# serveLocal in worker/src/index.js); it must be on.
-KNOWN_BUILD = {"processing"}
+# The top-level tables routes.toml may have. Anything else is refused, so a
+# section the Worker does not implement cannot slip past unnoticed.
+KNOWN_TOP = {"redirects", "headers"}
 
 
 class Unplaceable(Exception):
@@ -72,7 +65,7 @@ def die(where, why):
 def parse_redirects(doc):
     rules = []
     for n, r in enumerate(doc.get("redirects", []), 1):
-        where = f"netlify.toml redirect #{n} ({r.get('from')!r})"
+        where = f"routes.toml redirect #{n} ({r.get('from')!r})"
         extra = set(r) - RULE_KEYS
         if extra:
             die(where, f"unsupported keys {sorted(extra)} (conditions, query, "
@@ -96,11 +89,10 @@ def parse_redirects(doc):
                 die(where, f"source is scoped to {host!r}, which is not one "
                     f"of this site's hosts {HOSTS}")
             if scheme == "http":
-                # Netlify sends plain http to https on the same host before
-                # any rule runs (checked on production: http://docs.wasmcloud.com/x
-                # answers 301 to https://docs.wasmcloud.com/x), so an http://
-                # rule never fires. It is accepted and left out of the table.
-                continue
+                # The Worker sends plain http to https on the same host before
+                # any rule runs, so an http:// rule could never fire.
+                die(where, "an http:// source never matches; the Worker "
+                    "redirects to https first. Scope the rule to https://")
         if not src.startswith("/"):
             die(where, "source is neither a path nor an absolute URL")
         if not dst.startswith(("/", "https://")):
@@ -136,8 +128,8 @@ def parse_redirects(doc):
 def pattern(where, text):
     """One header pattern as {from, splat} or {glob}. A trailing /* is a
     prefix match; a * anywhere else is turned into a regular expression, where
-    * and ** both match any run of characters, slashes included, as Netlify's
-    do (production serves /docs/a/b/c.md under `/docs/*.md`)."""
+    * and ** both match any run of characters, slashes included (/docs/a/b/c.md
+    is under `/docs/*.md`), as they did on Netlify."""
     if not text.startswith("/"):
         die(where, f"header pattern {text!r} is not a path")
     if re.search(r"/:[A-Za-z_]", text):
@@ -153,43 +145,20 @@ def pattern(where, text):
 def check_header(where, name, value):
     if not re.fullmatch(r"[A-Za-z0-9-]+", name) or not isinstance(value, str) or not value.strip():
         die(where, f"malformed header {name!r}")
+    if name.lower() == "content-type":
+        # The Worker serves each file with the type the asset layer gives it,
+        # and Markdown as text/markdown. A rule that relabelled a response
+        # would be the one header it could not honour everywhere.
+        die(where, "Content-Type cannot be set by a rule; the Worker decides it")
     # A TOML multi-line string leaves runs of spaces where the lines joined;
-    # Netlify sends them collapsed.
+    # send them collapsed.
     return [name, re.sub(r"\s+", " ", value).strip()]
-
-
-def parse_headers_file(path):
-    """static/_headers, in Netlify's own format."""
-    blocks, current = [], None
-    rel = os.path.relpath(path, _REPO)
-    with open(path, encoding="utf-8") as fh:
-        for lineno, raw in enumerate(fh, 1):
-            where = f"{rel}:{lineno}"
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if not raw[0].isspace():
-                current = {**pattern(where, stripped), "src": where, "headers": []}
-                blocks.append(current)
-                continue
-            if current is None:
-                die(where, "header line before any path pattern")
-            if ":" not in stripped:
-                die(where, "expected `Name: value`")
-            name, value = stripped.split(":", 1)
-            if name.strip().startswith("!"):
-                die(where, "header removal (`! Name`) is not supported")
-            current["headers"].append(check_header(where, name.strip(), value))
-    for b in blocks:
-        if not b["headers"]:
-            die(b["src"], "header block has no headers")
-    return blocks
 
 
 def parse_headers_toml(doc):
     blocks = []
     for n, h in enumerate(doc.get("headers", []), 1):
-        where = f"netlify.toml [[headers]] #{n} ({h.get('for')!r})"
+        where = f"routes.toml [[headers]] #{n} ({h.get('for')!r})"
         if set(h) - {"for", "values"}:
             die(where, f"unsupported keys {sorted(set(h) - {'for', 'values'})}")
         if not h.get("values"):
@@ -202,16 +171,8 @@ def parse_headers_toml(doc):
 def check_rest(doc):
     extra = set(doc) - KNOWN_TOP
     if extra:
-        die("netlify.toml", f"sections {sorted(extra)} are not handled by the "
+        die("routes.toml", f"sections {sorted(extra)} are not handled by the "
             "Cloudflare Worker; decide what each should become there first")
-    build = doc.get("build", {})
-    if set(build) - KNOWN_BUILD:
-        die("netlify.toml [build]", f"keys {sorted(set(build) - KNOWN_BUILD)} "
-            "are not known to the Cloudflare build")
-    html = build.get("processing", {}).get("html", {})
-    if html.get("pretty_urls") is not True:
-        die("netlify.toml [build.processing.html]", "the Worker reproduces "
-            "pretty_urls = true; it does not implement the setting being off")
 
 
 def markdown_twins(assets):
@@ -255,25 +216,20 @@ def arg(name):
 def main():
     check = "--check" in sys.argv[1:]
     try:
-        with open(NETLIFY_TOML, "rb") as fh:
+        with open(ROUTES_TOML, "rb") as fh:
             doc = tomllib.load(fh)
         check_rest(doc)
         rules = parse_redirects(doc)
-        # Netlify applies every matching block from both files. No header is
-        # named by both today; if one ever is, netlify.toml is listed last and
-        # so wins here.
-        headers = (parse_headers_file(HEADERS_FILE) if os.path.isfile(HEADERS_FILE) else []) \
-            + parse_headers_toml(doc)
+        headers = parse_headers_toml(doc)
     except Unplaceable as e:
-        sys.exit(f"netlify2cf: cannot place a rule, nothing written.\n  {e}")
+        sys.exit(f"routes2json: cannot place a rule, nothing written.\n  {e}")
 
     total = len(doc.get("redirects", []))
     counts = {}
     for r in rules:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    print(f"netlify2cf: {len(rules)} rules placed of {total} in netlify.toml "
-          f"({total - len(rules)} http:// rules that can never fire left out), "
-          f"{len(headers)} header blocks")
+    assert len(rules) == total
+    print(f"routes2json: {len(rules)} rules, {len(headers)} header blocks")
     print("  " + ", ".join(f"{counts[k]} x {k}" for k in sorted(counts)) + "; "
           f"{sum(r['force'] for r in rules)} forced, "
           f"{sum(r['splat'] for r in rules)} splat, "
@@ -283,11 +239,11 @@ def main():
 
     assets = arg("--assets")
     if not assets or not os.path.isfile(os.path.join(assets, "index.html")):
-        sys.exit("netlify2cf: --assets DIR must name the built asset tree "
+        sys.exit("routes2json: --assets DIR must name the built asset tree "
                  "(run `make cf`); the Worker needs its file list.")
     doc_out = {
-        "_": "GENERATED by cloudflare/scripts/netlify2cf.py from netlify.toml "
-             "and static/_headers. Do not edit; run `make cf`.",
+        "_": "GENERATED by cloudflare/scripts/routes2json.py from "
+             "cloudflare/routes.toml. Do not edit; run `make cf`.",
         "primary": PRIMARY,
         "hosts": HOSTS,
         "rules": rules,

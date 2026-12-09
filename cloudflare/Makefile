@@ -7,7 +7,7 @@
 #
 # Build the site first, from the repo root: npm run build
 
-# netlify2cf.py needs tomllib, so Python 3.11 or later.
+# routes2json.py needs tomllib, so Python 3.11 or later.
 PYTHON ?= python3
 # The Docusaurus build to publish.
 SITE_BUILD ?= ../build
@@ -22,11 +22,12 @@ WRANGLER ?= npx --yes wrangler@4.160.1
 
 cf:
 	@[ -s "$(SITE_BUILD)/index.html" ] || { echo "No site build at $(SITE_BUILD). Run 'npm run build' in the repo root first."; exit 1; }
-	$(PYTHON) scripts/netlify2cf.py --check >/dev/null
+	$(PYTHON) scripts/routes2json.py --check >/dev/null
 	rm -rf build/assets
 	mkdir -p build/assets
-	@# _headers and _redirects are Netlify's files: the Worker reads its rules
-	@# from the generated table, and the asset layer must not apply them too.
+	@# Cloudflare's asset layer reads _headers and _redirects as its own
+	@# config. The Worker's rules come from the generated table, so neither
+	@# file may reach the assets, where it would be applied a second time.
 	rsync -a --exclude=/_headers --exclude=/_redirects --exclude=.DS_Store "$(SITE_BUILD)/" build/assets/
 	@# Not piped into tail: a pipe reports the last command's status, so a
 	@# failed conversion would pass and thin Markdown would be deployed.
@@ -34,7 +35,7 @@ cf:
 	@tail -1 build/html2md.log
 	@# Last, because the table also lists which pages html2md.py just wrote a
 	@# Markdown twin for.
-	$(PYTHON) scripts/netlify2cf.py --assets build/assets
+	$(PYTHON) scripts/routes2json.py --assets build/assets
 	@echo "→ build/assets ($$(find build/assets -type f | wc -l | tr -d ' ') files), worker/routes.generated.json"
 
 # DEV_HOST_HEADER lets a request choose the hostname under test, because

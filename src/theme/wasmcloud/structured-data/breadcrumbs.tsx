@@ -8,7 +8,7 @@ import JsonLd from '../json-ld';
  * Every exact route the site builds (trailing-slash normalized). URL prefixes
  * such as `/docs/v1/deployment/` or `/community/2023/05/` usually have no page;
  * emitting them as breadcrumb `item`s sent Google to 404s (later patched with
- * netlify.toml redirects, which then showed up as "Page with redirect").
+ * cloudflare/routes.toml redirects, which then showed up as "Page with redirect").
  */
 const ROUTE_PATHS: Set<string> = (() => {
   const paths = new Set<string>();
