@@ -51,7 +51,8 @@ local setup, the style guide, MDX conventions and diagram assets in detail. In s
 
 - An approving review from a code owner, given after the last push by someone other than its
   author. A new push dismisses earlier approvals.
-- Every required status check passes, including DCO sign-off on every commit.
+- Every required status check passes, including DCO sign-off on every commit. Dependency review
+  isn't required, but reviewers don't approve a pull request it fails.
 - Commits are rebased onto `main`; merge commits aren't allowed.
 
 Reviewers check that the change is accurate and in scope for the site, follows the style rules,
@@ -70,7 +71,8 @@ npm run test:dependency-security  # checks the npm overrides still hold
 npm run validate:structured-data  # checks each page's JSON-LD
 ```
 
-To test the Worker that serves the site, build the site first, then, with Python 3 installed:
+To test the Worker that serves the site, build the site first, then, with Python 3.11 or later
+and `rsync` installed:
 
 ```bash
 cd cloudflare
