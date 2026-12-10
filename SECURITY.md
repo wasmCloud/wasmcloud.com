@@ -29,7 +29,8 @@ Use a short-lived credential whenever the service supports one:
 
 - Release signing and provenance use Sigstore keyless signing with the workflow's GitHub OIDC
   identity.
-- The OSPS Baseline scan signs and publishes its results with the workflow's OIDC token.
+- The OSPS Baseline scan will sign and publish its results with the workflow's OIDC token. Until
+  grc.store trusts this repository as a publisher, it runs as a dry run.
 - `update-version.yml`, `tag-after-merge.yml` and `agenda.yml` exchange their OIDC token with
   [octo-sts](https://github.com/octo-sts/app) for a short-lived GitHub App token. Each
   [trust policy](.github/chainguard) names the one workflow on `main` that may get it, and what it
@@ -48,8 +49,10 @@ to the repository, but no workflow here references them.
 
 - Secrets never go in the repository, release assets, build artifacts or logs. Secret scanning
   and push protection block a push with a detected secret.
-- Each secret has the narrowest scope that works. The Cloudflare token can only edit Workers
-  scripts and the wasmcloud.com Worker routes. A secret is passed only to the steps that use it.
+- Each secret has the narrowest scope that works. The Cloudflare token has Workers Scripts: Edit on
+  the account and Workers Routes: Edit on wasmcloud.com: it can replace any Worker in the account,
+  and a Worker's custom domains bring their DNS records with them, but it has no other DNS or
+  account permissions. A secret is passed only to the steps that use it.
 - Only repository admins and org owners can create, update or delete secrets. Anyone with
   write access can run a workflow that reads repository secrets, so write access is limited to
   maintainers and the project's automation accounts.
@@ -62,11 +65,13 @@ to the repository, but no workflow here references them.
   Cloudflare token: to production on a push to `main`, and as a preview that takes no traffic for
   a pull request from a branch in this repository. Pull requests from forks don't get the token.
 - [release-docs.yml](.github/workflows/release-docs.yml) is the only workflow that signs release
-  assets and publishes releases and the image. It runs only from `main` or a `docs-v*` tag, and
-  builds the site in a separate job that can't sign.
+  assets and publishes releases and the image. It runs only from `main` or a `docs-v*` tag on a
+  commit in `main`'s history, and builds the site in separate jobs that can't sign.
 - [tag-after-merge.yml](.github/workflows/tag-after-merge.yml) runs on `pull_request_target` after
   a version-bump pull request merges. It runs the workflow file from `main`, never checks out the
   pull request, and reads only its title, as a version number.
+- [update-version.yml](.github/workflows/update-version.yml) runs on the `wasmcloud-release`
+  dispatch and checks that the version it's given is semver before it uses it.
 
 ### Rotation
 

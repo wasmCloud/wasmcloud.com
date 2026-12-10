@@ -33,17 +33,19 @@ offline releases, and the site's external interfaces. The threats to all of it a
   [CODEOWNERS](.github/CODEOWNERS).
 - **Dependabot** opens pull requests for npm and GitHub Actions updates. They're reviewed and
   merged like any other pull request.
-- **GitHub Actions workflows** build, test, scan, deploy and release the repository. Each job's
-  token gets only the permissions that job asks for.
+- **GitHub Actions workflows** build, test, scan, deploy and release the repository. Each
+  workflow grants no permissions or read-only ones at the top level, except
+  `ci_structured_data.yml`, and each job asks for anything more it needs.
 - **octo-sts** gives three workflows a short-lived GitHub App token, which they need because a
   push or pull request made with `GITHUB_TOKEN` doesn't start other workflows. Each
   [trust policy](.github/chainguard) names the one workflow on `main` that may get the token, and
-  what it may do: `update-version.yml` and `agenda.yml` push a branch and open a pull request,
-  `tag-after-merge.yml` pushes a `docs-v*` tag.
+  its permissions. `update-version.yml` and `agenda.yml` get `contents: write` and
+  `pull_requests: write`, and use them to push a branch and open a pull request;
+  `tag-after-merge.yml` gets `contents: write` and uses it to push a `docs-v*` tag.
 - **wasmCloud's release workflow**, `release-tag.yml` in wasmCloud/wasmCloud on `main`, starts the
   offline docs release after each stable wasmCloud release. Its
-  [trust policy](.github/chainguard/wasmcloud-release-dispatch.sts.yaml) lets only that workflow
-  send the `wasmcloud-release` dispatch.
+  [trust policy](.github/chainguard/wasmcloud-release-dispatch.sts.yaml) gives only that workflow a
+  token here, with `contents: write`, which sending the `wasmcloud-release` dispatch requires.
 - **Cloudflare** hosts the Workers. The deploy workflow publishes with the `CLOUDFLARE_API_TOKEN`
   repository secret.
 - **Readers** browse the site; search engines and AI agents crawl it. Offline users download a
@@ -61,12 +63,13 @@ offline releases, and the site's external interfaces. The threats to all of it a
      runs the Worker tests, and bundles the Worker without publishing it. For a branch in this
      repository it also uploads a preview version that takes no traffic.
    - **CodeQL** analyzes the TypeScript, JavaScript and workflow sources.
-   - **Dependency review** blocks dependency versions with known vulnerabilities or malware.
+   - **Dependency review** fails on dependency versions with known vulnerabilities or malware. It
+     isn't a required check.
    - **DCO** checks that every commit is signed off.
 3. A code owner who didn't push the last commit approves it.
 4. The `main` ruleset requires the checks to pass and allows rebase merges only. It blocks force
    pushes and deletion of `main`, and blocks merging a change that adds a high or critical CodeQL
-   alert.
+   alert. Organization admins can bypass it.
 
 ### Deploying the site
 
@@ -92,15 +95,17 @@ The [README](README.md#offline-docs-releases) lists the release assets and how t
 ### Scheduled and manual workflows
 
 - [publish-results.yml](.github/workflows/publish-results.yml) evaluates the repository against
-  the OSPS Baseline every week.
+  the OSPS Baseline every week. It runs as a dry run and publishes nothing yet.
 - CodeQL also runs weekly, and the structured-data validation nightly.
 - [agenda.yml](.github/workflows/agenda.yml), run by hand, opens a pull request with the next
   community meeting's agenda.
 
 ## External interfaces
 
-The site is static: every page is built ahead of time, and nothing a reader sends is stored or
-changes what the site serves. Its interfaces are:
+The site is static: every page is built ahead of time, and nothing a reader sends changes what
+the site serves. The Worker records requests from AI agents in Workers Analytics Engine and
+samples a tenth of all requests into Workers Logs, and HubSpot forms send what readers enter to
+HubSpot. Its interfaces are:
 
 - **HTTPS** on wasmcloud.com. The Worker redirects plain HTTP to HTTPS,
   `www.wasmcloud.com` to the bare domain, and `docs.wasmcloud.com` to `/docs/`, then applies the
@@ -114,7 +119,10 @@ changes what the site serves. Its interfaces are:
   at `ghcr.io/wasmcloud/interfaces/`.
 - **slack.wasmcloud.com** serves one page that forwards to the Slack invite.
 - **Third-party services** that pages load in the reader's browser: Algolia DocSearch for search,
-  Google Tag Manager, Google Analytics, HubSpot and Reo for analytics, HubSpot forms on the contact
-  and event pages, and the GitHub API for star counts. The offline build turns these off.
+  Google Tag Manager, Google Analytics, HubSpot and Reo for analytics, along with the tags added in
+  the Tag Manager container outside this repository, HubSpot forms with reCAPTCHA on the contact
+  and event pages, YouTube embeds, Google Fonts, and the GitHub API for star counts. The offline
+  build drops the analytics tags, search, Google Fonts and star counts; pages with a HubSpot form
+  or a YouTube embed still load them.
 - **The offline docs:** the tarball is the same static files, for any web server. The image serves
   them with nginx on port 80.

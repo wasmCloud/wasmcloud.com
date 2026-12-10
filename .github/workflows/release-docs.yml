@@ -48,13 +48,15 @@ env:
 jobs:
   version:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read # Compare the commit with main.
     outputs:
       version: ${{ steps.extract.outputs.version }}
     steps:
       - id: extract
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -71,6 +73,13 @@ jobs:
           # name the ref, so only publish from main or a docs-v tag.
           if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/tags/docs-v* ]]; then
             echo "::error::releases are published from main or a docs-v* tag, not $GITHUB_REF"
+            exit 1
+          fi
+          # Anyone who can push can push a docs-v tag, so the commit must also
+          # be reviewed: on main, or behind it.
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "::error::${GITHUB_SHA} is not in main's history (compare status: ${status})"
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
