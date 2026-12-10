@@ -9,7 +9,8 @@
 # --- Stage 1: build the static site -------------------------------------------
 # Built once on the build platform: the output is static files, the same for
 # every target platform, so a multi-platform build needs no emulation.
-FROM --platform=$BUILDPLATFORM node:24-alpine AS build
+# Base images are pinned by digest; Dependabot updates them.
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS build
 
 WORKDIR /repo
 
@@ -24,7 +25,7 @@ ENV OFFLINE_BUILD=1
 RUN npm run build
 
 # --- Stage 2: serve via nginx -------------------------------------------------
-FROM nginx:alpine
+FROM nginx:alpine@sha256:15306c4d74667b1bc983f3683fd35331b2eceb1325c860df6905b568b3a0ebbb
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/build /usr/share/nginx/html
