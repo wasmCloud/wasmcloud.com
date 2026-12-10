@@ -44,8 +44,62 @@ local setup, the style guide, MDX conventions and diagram assets in detail. In s
    in the [deploy workflow's](.github/workflows/deploy-cloudflare.yml) job log. A pull request
    from a fork gets the build and a dry run of the deploy, but no preview.
 
-[`@wasmCloud/docs-maintainers`](MAINTAINERS.md) review every change, as set in
-[`CODEOWNERS`](.github/CODEOWNERS).
+### Reviews
+
+[`@wasmCloud/docs-maintainers`](MAINTAINERS.md) own every path, as set in
+[`CODEOWNERS`](.github/CODEOWNERS). The `main` ruleset enforces these for every pull request:
+
+- An approving review from a code owner, given after the last push by someone other than its
+  author. A new push dismisses earlier approvals.
+- Every required status check passes, including DCO sign-off on every commit.
+- Commits are rebased onto `main`; merge commits aren't allowed.
+
+Reviewers check that the change is accurate and in scope for the site, follows the style rules,
+and adds the tests the [test policy](#test-policy) asks for. Changes to commands readers will run,
+to [routes.toml](cloudflare/routes.toml), to workflows or to dependencies are also checked against
+the [security self-assessment](SECURITY_ASSESSMENT.md).
+
+## Testing
+
+Run these before opening a pull request:
+
+```bash
+npm ci
+npm run build                     # fails on broken links and anchors
+npm run test:dependency-security  # checks the npm overrides still hold
+npm run validate:structured-data  # checks each page's JSON-LD
+```
+
+To test the Worker that serves the site, build the site first, then, with Python 3 installed:
+
+```bash
+cd cloudflare
+make cf       # assembles the Worker's assets and routing table
+make cf-test  # runs the Worker's routing tests
+```
+
+CI runs all of these on every pull request:
+
+- **CI** ([ci_.yml](.github/workflows/ci_.yml)) builds the site and runs the dependency tests. It
+  validates the structured data of the pages the pull request changes, and of every page
+  nightly. It builds the offline image and checks that it serves a few known pages.
+- **Deploy - Cloudflare** ([deploy-cloudflare.yml](.github/workflows/deploy-cloudflare.yml))
+  builds the site, runs `make cf` and `make cf-test`, and bundles the Worker. After each deploy to
+  production it smoke-tests wasmcloud.com against the routing table.
+
+### Test policy
+
+- A change to the Worker or `routes.toml` comes with a routing test in
+  [cloudflare/worker/test](cloudflare/worker/test), in the same pull request.
+- A new npm override comes with a test in
+  [dependency-security.test.mjs](scripts/dependency-security.test.mjs) that shows the patched
+  version is the one used. Remove the test with the override.
+- A bug fix in the site's code, the Worker or a script comes with a test that fails without the
+  fix, where one of the suites above can express it.
+- A change to how the site builds or is served, such as a new plugin, a new build step or a change
+  to the offline image, must keep `npm run build` and the CI checks passing, and update the smoke
+  tests if it changes what they check.
+- Reviewers don't approve a change that's missing the tests it needs.
 
 ## Dependencies
 
