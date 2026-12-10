@@ -67,12 +67,13 @@ Before adding a dependency, check that it:
 - GitHub Actions are pinned to a full commit SHA, with the version in a comment. The one exception
   is the OSPS Baseline scan's reusable workflow, which grc.store requires by tag.
 - The [Dockerfile](Dockerfile) builds on the `node:24-alpine` and `nginx:alpine` images from Docker
-  Hub, by tag.
+  Hub, pinned by digest with the tag in the same line.
 
 ### Tracking dependencies
 
-- [Dependabot](.github/dependabot.yml) opens weekly version updates for npm and daily ones for the
-  GitHub Actions, after a 7-day cooldown so new releases have time to settle.
+- [Dependabot](.github/dependabot.yml) opens weekly version updates for npm and the Dockerfile's base
+  images, and daily ones for the GitHub Actions, after a 7-day cooldown so new releases have time
+  to settle.
 - Dependabot alerts and security updates cover `package-lock.json`.
 - Each docs release attaches an SPDX SBOM of the build's dependencies; see the
   [README](README.md#offline-docs-releases).
