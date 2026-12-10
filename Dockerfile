@@ -10,7 +10,7 @@
 # Built once on the build platform: the output is static files, the same for
 # every target platform, so a multi-platform build needs no emulation.
 # Base images are pinned by digest; Dependabot updates them.
-FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS build
+FROM --platform=$BUILDPLATFORM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS build
 
 WORKDIR /repo
 
