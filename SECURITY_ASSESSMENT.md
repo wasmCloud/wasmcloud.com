@@ -98,8 +98,7 @@ token, the `docs-v*` tags, and the release jobs.
 - Only `tag-after-merge.yml` runs on `pull_request_target`, and it runs the workflow file from
   `main` without checking out the pull request. No workflow runs on `workflow_run`.
 - Workflows grant no token permissions, or only `contents: read`, at the top level, and each job
-  asks for what it uses. The exception is `ci_structured_data.yml`, which grants
-  `pull-requests: write` at the top level for its pull request comment.
+  asks for what it uses.
 - Checkouts don't persist credentials.
 - Every action is pinned to a full commit SHA, except the OSPS Baseline publishing workflow, which
   grc.store requires by tag. `wrangler` is pinned to an exact version.
