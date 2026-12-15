@@ -23,6 +23,9 @@ languages: [Rust, Go]
 platforms: [wasmCloud, Kubernetes, wash]
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 This recipe connects one component to two backends that speak the same interface: two NATS servers, two key-value stores, or two Postgres databases. The component imports the interface twice, once under each of two **labels**, and the host routes each label to its own backend with its own address, credentials, and grants.
 
 The example is a bridge that receives messages from one NATS server (`leaf`) and publishes them to another (`hub`). The same four steps apply to the key-value, blobstore, and Postgres packages. Messaging and secrets accept labels with narrower effects, which [Interfaces that support labels](#interfaces-that-support-labels) spells out.
@@ -49,13 +52,16 @@ Three pieces have to agree on the label:
 | The workload's `hostInterfaces` | An entry with `name: hub` | The developer |
 | The host's plugin configuration | `bindings.hub` with the server address, credentials, and grants | The operator on Kubernetes; the developer under `wash dev` |
 
+![Two labels, hub and leaf, each matched by name from the component's WIT import to a hostInterfaces entry to a host binding, so hub reaches the hub NATS server and leaf reaches the leaf NATS server, each with its own connection, credentials, and grants](./images/labeled-imports.svg)
+
 A **binding** is what the host serves for one label: a connection plus the configuration that goes with it. A labeled import that matches no `hostInterfaces` entry, no operator binding, and no sibling component fails the workload at start.
 
 ## Set up a project
 
 Start from a component project that `wash build` can build. Each language needs a build command in `.wash/config.yaml`; `wash build` fetches the WIT packages your world imports into `wit/deps` and then runs that command.
 
-### Rust
+<Tabs groupId="lang" queryString>
+  <TabItem value="rust" label="Rust">
 
 The [`nats-jetstream-replay` example](https://github.com/wasmCloud/wasmCloud/tree/main/examples/nats-jetstream-replay) in the wasmCloud repository has this layout and is a good starting point. A new crate needs these settings in `Cargo.toml`:
 
@@ -82,7 +88,8 @@ cargo install wasm-component-ld --locked
 export CARGO_TARGET_WASM32_WASIP2_LINKER="$HOME/.cargo/bin/wasm-component-ld"
 ```
 
-### Go
+  </TabItem>
+  <TabItem value="tinygo" label="Go">
 
 Go components build with [componentize-go](https://github.com/bytecodealliance/componentize-go) against the [wasmCloud Go SDK](https://github.com/wasmCloud/go). The SDK's `nats.NewConn` helper, which wraps a labeled connection, arrived in `go.wasmcloud.dev/component` v0.1.5, and the SDK's bindings for `wasmcloud:nats@0.1.4` arrived in v0.3.0, so this recipe needs v0.3.0 or later. The [`nats-request-reply` service example](https://github.com/wasmCloud/go/tree/main/examples/components/nats-request-reply/service) is a NATS handler with the same layout and a single, unlabeled connection.
 
@@ -105,6 +112,9 @@ build:
 ```
 
 Each `-w` names a world, and componentize-go merges them. `wasmcloud:component-go/headless` is the SDK's world for a component that serves no HTTP: it carries the WASI imports the Go runtime needs and nothing else. It is merged at build time rather than named with `include` in your own world because the `wasmcloud:component-go` package ships inside the SDK module and is not published to a WIT registry, so `wash build` could not fetch it. The first build downloads a Go toolchain with the async support `wasmcloud:nats` needs, and prints `does not support async operation; will use downloaded version` while it does.
+
+  </TabItem>
+</Tabs>
 
 ## Step 1: Import the interface under two labels
 
@@ -131,7 +141,8 @@ This world serves both languages. Three rules for it:
 
 Bindings generators turn each label into its own module or package, named after the label.
 
-### Rust
+<Tabs groupId="lang" queryString>
+  <TabItem value="rust" label="Rust">
 
 With `wit-bindgen`, each label becomes a top-level module, so `hub::publish` and `leaf::publish` reach two different servers:
 
@@ -170,7 +181,8 @@ export!(Component);
 
 The subject and payload carry no routing information. Which server a call reaches is decided entirely by the label it was made through.
 
-### Go
+  </TabItem>
+  <TabItem value="tinygo" label="Go">
 
 The SDK's committed bindings name only the plain instance, because `//go:wasmimport` takes its instance name as a fixed string. A labeled instance therefore needs bindings generated for your own world. Fetch the world's dependencies, then generate them with the SDK's module path as the package name, so the shared `wasmcloud:nats/types` resolve to the SDK's own packages instead of being generated again:
 
@@ -226,6 +238,9 @@ func main() {}
 ```
 
 Wrap `leaf` the same way when the component also calls it. JetStream and key-value have no such hook, because their resources belong to the labeled instance they were generated for; call the generated label package directly for those. The SDK's [`component/nats` package documentation](https://github.com/wasmCloud/go/blob/main/component/nats/doc.go) and [`component/keyvalue` package documentation](https://github.com/wasmCloud/go/blob/main/component/keyvalue/doc.go) cover that pattern.
+
+  </TabItem>
+</Tabs>
 
 ## Step 3: Run it locally with `wash dev`
 
@@ -314,6 +329,8 @@ Each binding opens its own connection under its own credentials, and each grant 
 
 Under the default `workloadConfig: deny`, declaring a named binding such as `hub` closes the list: the entry's named bindings are then every label the plugin serves, and a workload that names any other label is refused at deploy. That is how an operator keeps workloads from inventing connections. The [Host Interfaces reference](../kubernetes-operator/crds.mdx#host-interfaces) covers the one other case that closes the list, an operator declaration for the unnamed binding. Under `allow`, which is the `wash dev` default, a label the operator did not declare takes the plugin entry's own `config` instead. Give every label its own `servers`, in its binding or, under `allow`, in its own `hostInterfaces` entry as Step 3 does, or two labels can quietly share one server.
 
+![How the host resolves a label that a hostInterfaces entry names: if the operator declared bindings for the label, the host serves that binding; otherwise, under workloadConfig deny with a closed list of labels, the workload is refused at deploy; otherwise the label uses the plugin entry's own config, plus the workload entry's config under allow, and labels that land there share an address unless each sets one](./images/label-resolution.svg)
+
 ## Two key-value stores
 
 The same steps give a component two key-value stores. Label only `store`, the interface whose `open` call picks the backend. `atomics`, `cas`, and `batch` stay unlabeled and work on whatever bucket the labeled `store` opened, because a bucket remembers the backend it came from:
@@ -392,7 +409,7 @@ A label can also name another component in the same workload instead of a host b
 
 **The workload is refused for naming a binding.** Under `workloadConfig: deny` the operator has declared named bindings, so their names are the only labels the plugin serves. Ask the operator to add the label, or use one of the labels already declared.
 
-**A Rust build fails with `invalid leading byte (0x2) for import name`.** The toolchain's bundled `wasm-component-ld` predates labeled imports. Install version 0.5.24 or later and set `CARGO_TARGET_WASM32_WASIP2_LINKER`, as [Set up a project](#rust) shows.
+**A Rust build fails with `invalid leading byte (0x2) for import name`.** The toolchain's bundled `wasm-component-ld` predates labeled imports. Install version 0.5.24 or later and set `CARGO_TARGET_WASM32_WASIP2_LINKER`, as [Set up a project](#set-up-a-project) shows.
 
 **The workload is refused for setting `servers`, `url`, `root`, or a credential.** Those keys say where a backend lives and as whom, and on Kubernetes they belong to the operator. Move them to `bindings.<label>` on the plugin entry and keep only the workload-owned keys, such as `backend`, `core-subscriptions`, or `ack-mode`, in the manifest.
 
