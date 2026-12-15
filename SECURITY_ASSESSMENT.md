@@ -186,7 +186,8 @@ The weaknesses from the [CWE Top 25](https://cwe.mitre.org/top25/) and the
 
 ## Known gaps
 
-- Offline releases up to `docs-v2.12.3` were cut before releases carried SBOMs or provenance.
+- Offline releases up to `docs-v2.12.3` were cut before releases carried provenance. Their SBOMs
+  were attached afterwards and aren't signed.
 - Organization admins can bypass the `main` ruleset.
 - Dependency review isn't a required check, so a pull request it fails can still be merged.
 - No ruleset protects `docs-v*` tags, and releases aren't immutable: a holder of

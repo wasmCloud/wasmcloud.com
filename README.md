@@ -155,7 +155,7 @@ Each `docs-vX.Y.Z` [release](https://github.com/wasmCloud/wasmcloud.com/releases
 
 The image carries a BuildKit SBOM of each platform, which covers the `nginx:alpine` packages it serves the site with.
 
-Releases up to `docs-v2.12.3` carry only the tarball and its checksum.
+Releases up to `docs-v2.12.3` were cut before releases carried provenance, a VEX document or an SBOM. Each has since had an SPDX SBOM, `wasmcloud-docs-X.Y.Z.spdx.json`, attached, generated the same way from the `package-lock.json` at its tag. These SBOMs aren't signed, so these releases can't be verified as described below.
 
 ### Verifying a release
 
