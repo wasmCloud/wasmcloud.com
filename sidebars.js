@@ -172,6 +172,7 @@ const sidebars = {
         'recipes/tls-bring-your-own-certificates',
         'recipes/expose-workload-via-kubernetes-service',
         'recipes/inject-configuration-from-configmaps-and-secrets',
+        'recipes/connect-a-component-to-multiple-backends',
       ],
     },
 
