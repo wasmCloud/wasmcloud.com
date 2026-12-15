@@ -29,8 +29,8 @@ Use a short-lived credential whenever the service supports one:
 
 - Release signing and provenance use Sigstore keyless signing with the workflow's GitHub OIDC
   identity.
-- The OSPS Baseline scan will sign and publish its results with the workflow's OIDC token. Until
-  grc.store trusts this repository as a publisher, it runs as a dry run.
+- The OSPS Baseline scan signs and publishes its results to grc.store with the workflow's OIDC
+  token. grc.store accepts them only from this repository's `main` branch.
 - `update-version.yml`, `tag-after-merge.yml` and `agenda.yml` exchange their OIDC token with
   [octo-sts](https://github.com/octo-sts/app) for a short-lived GitHub App token. Each
   [trust policy](.github/chainguard) names the one workflow on `main` that may get it, and what it
