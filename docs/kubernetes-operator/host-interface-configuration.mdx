@@ -40,7 +40,7 @@ Some interfaces also read keys from the component's `localResources.config`, whi
 
 Three rules that apply across interfaces:
 
-- **Named vs. unnamed entries bind differently.** An entry with a `name` serves a labeled `(implements ..)` import and reads backend-selection keys (`backend`, `url`, and friends). An **unnamed** entry binds to the host's standalone plugin for that package, which on stock hosts means backend-selection keys on unnamed `wasi:keyvalue`, `wasi:blobstore`, and `wasmcloud:messaging` entries are ignored. Use a named entry (or the async `wasmcloud:keyvalue`/`wasmcloud:blobstore` packages) to select a backend per entry.
+- **Named vs. unnamed entries bind differently.** An entry with a `name` serves a labeled `(implements ..)` import and reads backend-selection keys (`backend`, `url`, and friends). An **unnamed** entry serves the plain import. For `wasi:keyvalue` and `wasi:blobstore`, a plain import goes to the backend-selecting plugin only when the unnamed entry or the operator's declaration names a `backend` (since 2.13.0); otherwise it binds the host's standalone plugin, which reads no `backend`. An unnamed `wasmcloud:messaging` entry always binds the standalone plugin. Use named entries when one component needs more than one backend of the same package; [Connect One Component to Multiple Backends](../recipes/connect-a-component-to-multiple-backends.mdx) walks through it.
 - **A labeled import never falls back silently to the default backend.** A label is served by a matching named entry, by a plugin binding the operator declares in the host's [`plugins` block](./operator-manual/helm-values.mdx#runtimehostgroupsplugins) (since 2.9.0), or by a sibling component whose `components[].name` matches (since 2.10.0; an operator-declared entry `name` wins over a same-named component). A label matching none of these fails the workload at start.
 - **Backend addresses belong to the operator (since 2.11.0).** Under the default `workloadConfig: deny`, the keys that say *where* a backend lives come only from the host's `plugins` declaration: `url`, `root`, and `prefix` for keyvalue, `url` and `root` for blobstore, `url` for messaging, and `url` for a named `wasmcloud:postgres` entry. A manifest that sets one is refused at deploy. The workload keeps `backend`, which says *which kind* of backend it wants. See [Operator-owned backend addresses](#operator-owned-backend-addresses) for the reasoning and the migration.
 
@@ -260,13 +260,58 @@ A `bucket-create-allow: *` from an operator requires the JetStream account to ha
 
 Creating a bucket that already exists checks compatibility instead of updating it: an existing bucket's configuration and data are never changed, and a mismatch comes back as `config-conflict`.
 
-The entry supports named bindings, so a component can import `wasmcloud:nats` under two labels to bridge two clusters. The plugin's `plugins` declaration can also carry its own egress grants (`allowedHosts`, `allowedIpNameLookups`; since 2.10.0): declared `servers` endpoints are checked at startup and at bind, and cluster-discovered peers are not followed under a ceiling, so list every failover member. For choosing between packages: `wasmcloud:messaging` abstracts the broker away; `wasmcloud:nats` exposes NATS semantics, including explicit acknowledgement, redelivery, and revision-checked writes.
+### Two NATS connections in one component
+
+The entry supports named bindings, so one component can hold connections to two NATS servers, two accounts, or two sets of credentials. The component imports `wasmcloud:nats` interfaces under one label per connection (`import hub: wasmcloud:nats/core@0.1.4;` and `import leaf: wasmcloud:nats/core@0.1.4;` in its world), the operator declares each label under `bindings` on the `wasmcloud-nats` plugin entry, and the workload carries one named entry per label:
+
+```yaml
+# Helm values: where each label connects, as whom, and what it may reach
+runtime:
+  hostGroups:
+    - name: default
+      plugins:
+        - id: wasmcloud-nats
+          bindings:
+            hub:
+              config:
+                servers: nats://nats-hub.messaging.svc:4222
+                subject-allow: bridge.>
+            leaf:
+              config:
+                servers: nats://nats-leaf.edge.svc:4222
+                subject-allow: bridge.>,trigger.>
+```
+
+```yaml
+# Workload: which bindings it uses and what it wants delivered
+hostInterfaces:
+  - namespace: wasmcloud
+    package: nats
+    version: "0.1.4"
+    name: hub
+    interfaces: [types, core]
+  - namespace: wasmcloud
+    package: nats
+    version: "0.1.4"
+    name: leaf
+    interfaces: [types, core, core-handler]
+    config:
+      core-subscriptions: trigger.>
+```
+
+Each binding has its own connection, credentials, and grants, and a call is checked only against the grants of the label it was made through. A `name` with no matching labeled import in the component leaves the plain import unlinked, which fails the workload with `a matching implementation was not found in the linker`. See [Connect One Component to Multiple Backends](../recipes/connect-a-component-to-multiple-backends.mdx) for the full walkthrough, including the Rust and Go guest code.
+
+The plugin's `plugins` declaration can also carry its own egress grants (`allowedHosts`, `allowedIpNameLookups`; since 2.10.0): declared `servers` endpoints are checked at startup and at bind, and cluster-discovered peers are not followed under a ceiling, so list every failover member of every binding.
+
+### Choosing between `wasmcloud:nats` and `wasmcloud:messaging`
+
+`wasmcloud:messaging` abstracts the broker away; `wasmcloud:nats` exposes NATS semantics, including explicit acknowledgement, redelivery, and revision-checked writes.
 
 ## `wasi:keyvalue` and `wasmcloud:keyvalue`
 
 `wasi:keyvalue` serves `store`, `atomics`, and `batch` (sync); `wasmcloud:keyvalue` serves `store`, `atomics`, `cas`, and `batch` (async).
 
-An **unnamed** `wasi:keyvalue` entry binds the host's standalone backend and reads no config keys: the bucket is whatever the guest passes to `store.open()`, and the backend endpoint is a host-level setting. **Named** entries (and all `wasmcloud:keyvalue` entries) select a backend per entry:
+An **unnamed** `wasi:keyvalue` entry that names no `backend` binds the host's standalone backend and reads no config keys: the bucket is whatever the guest passes to `store.open()`, and the backend endpoint is a host-level setting. **Named** entries, all `wasmcloud:keyvalue` entries, and (since 2.13.0) an unnamed `wasi:keyvalue` entry that names a `backend` select a backend per entry. The string passed to `store.open()` names a bucket on that backend; it never selects the backend. To give one component two stores, see [Connect One Component to Multiple Backends](../recipes/connect-a-component-to-multiple-backends.mdx#two-key-value-stores).
 
 | `backend` | Additional keys | Notes |
 | --- | --- | --- |
@@ -302,7 +347,7 @@ A binding with different connection settings gets its own connection rather than
 
 `wasi:blobstore` (sync) and `wasmcloud:blobstore` (async) serve `blobstore`, `container`, and `types`.
 
-An **unnamed** `wasi:blobstore` entry binds the standalone NATS backend on a production host and reads:
+An **unnamed** `wasi:blobstore` entry that names no `backend` binds the standalone NATS backend on a production host and reads:
 
 | Key | Description |
 | --- | --- |
@@ -456,6 +501,7 @@ The same keys apply to entries under `dev.host_interfaces` in [wash configuratio
 ## Related documentation
 
 - [Host Interfaces (CRD guide)](./crds.mdx#host-interfaces): entry structure and multi-backend binding.
+- [Connect One Component to Multiple Backends](../recipes/connect-a-component-to-multiple-backends.mdx): importing one interface under two labels, end to end.
 - [Interfaces overview](../overview/interfaces.mdx): the WIT packages themselves.
 - [Secrets and Configuration Management](./operator-manual/secrets-and-configuration.mdx): `config`, `configFrom`, and `secretFrom` in depth.
 - [Troubleshooting](../troubleshooting.mdx#missing-host-interface-implementation-in-the-linker): errors when an interface is not declared.
