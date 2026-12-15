@@ -55,8 +55,8 @@ These are the ways code or data from outside reaches those assets, from least to
   do. Tags added in the Tag Manager container run on every page without a pull request; the
   Facebook, LinkedIn, Apollo, LiveIntent and Ahrefs hosts in the Content Security Policy come from
   such tags.
-- **The weekly baseline scan**, which gets an OIDC token. It runs as a dry run and publishes
-  nothing until grc.store trusts this repository as a publisher.
+- **The weekly baseline scan**, which gets an OIDC token. grc.store trusts this repository as a
+  publisher on `refs/heads/main` only.
 - **The offline docs release.** wasmCloud's `release-tag.yml` sends the dispatch that opens the
   version-bump pull request. Merging it starts `tag-after-merge.yml`, which runs from `main` on
   `pull_request_target`. It never checks out the pull request, reads only its title, through an
@@ -88,8 +88,8 @@ token, the `docs-v*` tags, and the release jobs.
 - `.npmrc` sets `min-release-age=7`, and Dependabot waits 7 days before proposing a version, so a
   malicious release has time to be caught and pulled.
 - Dependency review fails a pull request that adds a dependency version with a known
-  vulnerability, or one listed as malware. It isn't a required check, so reviewers don't approve a
-  pull request while it fails.
+  vulnerability, or one listed as malware. It is a required check in the `main` ruleset, so such a
+  pull request can't merge.
 - Dependabot alerts have fix deadlines, in [CONTRIBUTING.md](CONTRIBUTING.md#vulnerable-dependencies).
 - Each offline release attaches an SPDX SBOM of the build's dependencies.
 
@@ -188,7 +188,6 @@ The weaknesses from the [CWE Top 25](https://cwe.mitre.org/top25/) and the
 - Offline releases up to `docs-v2.12.3` were cut before releases carried provenance. Their SBOMs
   were attached afterwards and aren't signed.
 - Organization admins can bypass the `main` ruleset.
-- Dependency review isn't a required check, so a pull request it fails can still be merged.
 - No ruleset protects `docs-v*` tags, and releases aren't immutable: a holder of
   `contents: write` can push or move a tag, and a rerun replaces a release's assets. The version
   job's check that the commit is in `main`'s history doesn't stop a tag on a commit based on one

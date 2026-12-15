@@ -63,8 +63,7 @@ offline releases, and the site's external interfaces. The threats to all of it a
      runs the Worker tests, and bundles the Worker without publishing it. For a branch in this
      repository it also uploads a preview version that takes no traffic.
    - **CodeQL** analyzes the TypeScript, JavaScript and workflow sources.
-   - **Dependency review** fails on dependency versions with known vulnerabilities or malware. It
-     isn't a required check.
+   - **Dependency review** fails on dependency versions with known vulnerabilities or malware.
    - **DCO** checks that every commit is signed off.
 3. A code owner who didn't push the last commit approves it.
 4. The `main` ruleset requires the checks to pass and allows rebase merges only. It blocks force
@@ -95,7 +94,8 @@ The [README](README.md#offline-docs-releases) lists the release assets and how t
 ### Scheduled and manual workflows
 
 - [publish-results.yml](.github/workflows/publish-results.yml) evaluates the repository against
-  the OSPS Baseline every week. It runs as a dry run and publishes nothing yet.
+  the OSPS Baseline every week and publishes the signed result to
+  [grc.store](https://grc.store/targets/wasmcloud/wasmcloud.com).
 - CodeQL also runs weekly, and the structured-data validation nightly.
 - [agenda.yml](.github/workflows/agenda.yml), run by hand, opens a pull request with the next
   community meeting's agenda.
