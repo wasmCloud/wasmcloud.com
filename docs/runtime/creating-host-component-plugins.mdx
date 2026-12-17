@@ -41,8 +41,10 @@ From the caller's perspective this is transparent: a workload does not know whet
 
 Calls can also flow in the other direction: a plugin can import an interface that a workload exports and invoke it via [`wasmcloud:host/workload-call`](#wasmcloudhostworkload-call) — for example, to dispatch scheduled or broker-driven work into application components. A plugin can even export no capability at all and act as a **pure trigger** that only drives workload exports from its background task.
 
-:::info[Opt-in feature]
-Host component plugins are opt-in via the `host-component-plugins` Cargo feature on `wash-runtime`. The default release image does not include it; since 2.10.0 the published all-features image (`ghcr.io/wasmcloud/wash:{{WASMCLOUD_VERSION}}-all-features`) does. Otherwise, running host component plugins requires a host image built with the feature enabled. Check the [wash-runtime source](https://github.com/wasmCloud/wasmCloud/tree/main/crates/wash-runtime) for the current shape.
+:::info[On by default since 2.14.0]
+`host-component-plugins` is a default feature of both `wash` and `wash-runtime` since 2.14.0, so `wash host` and `wash dev` load component plugins without a custom build, and so does the default release image. Before 2.14.0 the feature was opt-in: the released `wash` binary refused a plugin declaration outright, and on Kubernetes you had to run the all-features image (`ghcr.io/wasmcloud/wash:<version>-all-features`, since 2.10.0). That tag is still published, but it no longer adds anything a plugin needs.
+
+One exception: the feature no longer pulls in `wasi-tls`, which is not a default and is not compiled into any published binary or image. A plugin that imports `wasi:tls` still needs a build with that feature. Plugin HTTP TLS grants do not depend on it.
 :::
 
 ## Plugin world
@@ -208,7 +210,7 @@ Every host component plugin declaration carries a host-unique **id** (a duplicat
 - **`config` / `configFrom` / `secretFrom`** — the plugin's own bind-time configuration, resolved against top-level `configs:`/`secrets:` catalogs and delivered to every native capability the plugin imports (e.g., `wasmcloud:secrets`) the way a workload's config is — values stay in memory and are never written to a file the plugin reads. Sources merge in order (inline `config`, then `configFrom`, then `secretFrom` — last wins). Catalog entries can be sourced from a directory of files (`dir:`, the Kubernetes ConfigMap/Secret volume-mount shape, filename = key), a single file (`file:`), inline values (`inline:`), or the environment (`fromEnv:`). Single-file (`file:`) secret sources must be permission-restricted (`0600`/`0400`); directory sources are exempt because Kubernetes-projected volumes are symlink farms.
 - **`allowedHosts` / `allowedIpNameLookups`** — the plugin's own egress allowlists (see [Plugin imports](#plugin-imports)); omitted means deny-all.
 
-The `host-component-plugins` Cargo feature must be enabled on the target host; a host built without it rejects a plugin declaration at startup with a clear error rather than silently dropping it.
+The `host-component-plugins` Cargo feature must be enabled on the target host. It is a default feature since 2.14.0; a host built with `--no-default-features` and without it rejects a plugin declaration at startup with a clear error rather than silently dropping it.
 
 Four loading paths are supported.
 

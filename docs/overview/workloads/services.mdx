@@ -55,6 +55,35 @@ Multiple workloads on the same [wasmCloud host](../hosts/index.mdx) can each hav
 
 ![services with isolated network namespaces](../../images/multiple-services.webp)
 
+### Declaring and publishing ports
+
+Since 2.14.0 a service can declare the ports it listens on, and ask the host to expose one on a real address:
+
+```yaml
+service:
+  image: ghcr.io/example/cache-service:0.1.0
+  ports:
+    - name: cache
+      port: 6379
+    - name: admin
+      port: 9000
+      publish: 31900
+```
+
+`port` is what the service binds on `127.0.0.1` inside the workload's virtual network, exactly as before. `name` identifies the port within the workload; it appears in logs and in the error raised when two declarations claim the same real port. `protocol` is `TCP` (the default) or `UDP` &mdash; a UDP port can be declared so the workload's own components reach it, but it cannot be published.
+
+`publish` is the real port the host binds, splicing accepted connections into the service's listener. The service still binds `127.0.0.1:<port>`; nothing about the service changes. Declaring a port without `publish` keeps it internal.
+
+:::warning[A published port leaves the workload boundary]
+Publishing is the one thing on this page that crosses the isolation boundary described above. A published service is reachable by every co-tenant on the machine unless the host enforces socket egress, and the port carries no host-asserted workload identity &mdash; a service that serves both a published port and a capability has to authenticate the port in its own protocol.
+
+Publishing is off by default on `wash host` and fails closed. The host needs `--publish-ports` (`WASH_PUBLISH_PORTS`, the chart's [`networking.publishPorts`](../../kubernetes-operator/operator-manual/helm-values.mdx#runtimehostgroupsnetworking)); without it a declaration that sets `publish` **fails its start** rather than running unexposed, so a manifest that expects a reachable port never quietly gets an unreachable one. On Kubernetes the operator also has to grant the port to the workload's namespace through [`operator.publishedPortRanges`](../../kubernetes-operator/operator-manual/helm-values.mdx#operatorpublishedportranges), which grants nothing by default.
+
+`wash dev` is the exception: publishing is on, bound to loopback, with no flag to set. You already trust the code you are developing, and a flag to reach a port on your own machine would add friction without adding safety.
+:::
+
+Other flags bound what a published port may take: `--publish-port-range` restricts which real ports are allowed at all, `--publish-readiness-timeout` (default `5s`) is how long an accepted connection waits for the guest's listener &mdash; covering cold start and a supervised restart &mdash; and `--publish-max-connections` (default `256`) caps what one published port serves at once.
+
 ## Communication flow
 
 Services can call [interfaces](../interfaces.mdx) exported by components:
@@ -66,6 +95,8 @@ Components **cannot** call into the service via WIT interfaces.
 However, components **can** connect to TCP ports the service is listening on:
 
 ![component to service flow](../../images/component-to-service-flow.webp)
+
+Raw sockets reach the service by resolving `service.wasmcloud.internal` (or `<name>.svc.wasmcloud.internal` for a named port). Since 2.14.0 `wasi:http` can reach it by the same names: before that, a component had no way to make an HTTP call to its own service, because `localhost` and `127.0.0.1` over HTTP mean the machine rather than the workload. The name must be listed in the component's `allowedHosts` &mdash; `*` does not grant it, since `*` grants the internet and not the workload's own service. The call is plaintext HTTP only; HTTPS to a service name is refused rather than falling through to DNS, and each request opens a fresh connection instead of using the pooled client.
 
 ## How services use interfaces
 

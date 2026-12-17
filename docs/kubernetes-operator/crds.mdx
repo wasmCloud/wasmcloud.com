@@ -399,10 +399,31 @@ If the operator starts before the `WorkloadDaemonSet` CRD exists, it runs withou
 
 **2.13.0 changes five of the six** — every CRD but `Artifact`, which is unchanged across all three releases — and here the step is not just about earlier error messages:
 
-- `Host` gains `status.workloadIdentity`, which a host reports in its heartbeat when it supports workload identity. The operator uses it to place a workload that names an `identityRef`, so until the new schema is applied there is no field for the host to report it in.
+- `Host` gains `status.workloadIdentity`, which records that a host understands `spec.identityRef`. The operator uses it to place a workload that names an identity, so until the new schema is applied there is no field for the host to report it in. (A 2.13.0 host reported this in a dedicated heartbeat field; since 2.13.1 it advertises the `runtime.wasmcloud.dev/accepts-workload-identity` label instead, and the operator accepts either.)
 - The four workload CRDs gain `spec.identityRef`, and `Workload` gains `status.owner` and `status.identityLease`. [Owner-qualified grants](./workload-security.mdx#owner-qualified-grants) depend on `status.owner` being writable.
 
 Apply the 2.13.0 CRDs before upgrading the chart, and upgrade the operator before the hosts — see the rollout note under [Owner-qualified grants](./workload-security.mdx#owner-qualified-grants).
+
+**2.14.0 changes five of the six** again:
+
+- The four workload CRDs gain `spec.pluginSecretFrom`, for [referencing a host's plugin secrets](./operator-manual/secrets-and-configuration.mdx) from a Workload, and `spec.service.ports`, for [declaring and publishing a service's ports](../overview/workloads/services.mdx#declaring-and-publishing-ports).
+- `Host` gains a top-level `reservedPorts` (a sibling of `status`, not a field inside it) listing the real TCP ports the host holds for something other than a Workload &mdash; its host component plugins and its own listeners. A Workload that publishes one of them is not placed on that host.
+
+Here a skipped apply loses the feature rather than moving an error: the operator only sends a field a host advertises support for, so without the new schema there is nowhere to declare these.
+:::
+
+:::info[Host feature labels (since 2.14.0)]
+A host advertises each start-request field it acts on with a label of the form `runtime.wasmcloud.dev/feature.<name>: "true"`, sent in its heartbeat and copied onto the `Host` object. Three features exist in 2.14.0:
+
+| Feature | Covers |
+| --- | --- |
+| `plugin-secret-refs` | resolving `spec.pluginSecretFrom` at bind |
+| `identity-peer-trust-domains` | limiting an identity's ingress callers to listed peer trust domains |
+| `service-ports` | acting on `spec.service.ports`, binding the ports it publishes |
+
+The operator works out which of these a Workload's start request uses and will not place it on a host that does not advertise them, because **an older host rejects a start request carrying a field it does not know**. During a rolling upgrade that means a Workload using a new field waits rather than starting with the field silently dropped: expect `HostSelection=False` until enough hosts are upgraded, and check the labels on your `Host` objects if a Workload stays unplaced after an upgrade.
+
+Labels were chosen over new protobuf fields so the heartbeat stays readable by an operator that refuses an unknown field. The older `runtime.wasmcloud.dev/accepts-workload-identity` label (2.13.1) predates this convention and keeps its unprefixed name.
 :::
 
 ## WorkloadReplicaSet
