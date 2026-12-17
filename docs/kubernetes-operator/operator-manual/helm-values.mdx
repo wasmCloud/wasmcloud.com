@@ -223,6 +223,23 @@ The operator's own NATS authentication is set through [`operator.extraArgs`](#op
 
 Liveness changed with them. The probe still stays healthy through an ordinary reconnect, so a NATS rolling restart does not restart the operator, but since 2.12.0 it also fails once the server has been refusing the credential for `-nats-auth-failure-grace` — a credential that has genuinely expired no longer leaves the operator reconnecting forever while hosts go unobserved.
 
+### `operator.publishedPortRanges`
+
+Which real ports each namespace's Workloads may claim with `service.ports[].publish` (since 2.14.0). A map of namespace to a range (`"31000-31099"`), a single port (`31200`), or a list of either:
+
+```yaml
+operator:
+  publishedPortRanges:
+    team-a: "31000-31099"
+    team-b: ["31100-31199", 31250]
+```
+
+**The default is empty, which lets no Workload publish at all**: its Workloads get `HostSelection=False` with reason `PublishedPortNotAllowed`. A namespace that is not listed may publish nothing.
+
+A host publishes a port for one Workload at a time whatever its namespace, so on shared hosts whichever Workload publishes a port first holds it &mdash; and a tenant could take a port another tenant expects to serve on. Giving each namespace its own ranges prevents that, and two namespaces may not share a port. The key `"*"` grants its ranges to every namespace, for a cluster with no tenants to keep apart; it may not overlap a named namespace's range.
+
+Ranges are checked when a Workload is placed, so narrowing them does not stop Workloads already running. Ports that host component plugins publish are not affected by this value. A malformed entry fails `helm template` rather than rendering.
+
 ### `operator.probes`
 
 Probe timings for the operator deployment (values-driven since 2.9.0), each individually disableable. Liveness fails on a permanently closed NATS connection (since 2.4.0), and since 2.12.0 also once the server has refused the operator's credential for longer than `-nats-auth-failure-grace`. Otherwise the operator stays healthy while reconnecting, so a NATS rolling restart does not restart it. The startup probe (new in 2.9.0) covers the initial NATS connect window, since the operator binds its health port only after connecting.
@@ -497,6 +514,8 @@ A group's own `resources` block replaces the chart-wide one outright rather than
 
 Placement then takes two steps, and both are needed. Kubernetes decides which **nodes** the group's host pods run on, from these two keys; the operator decides which **host group** a workload runs on, from the workload's `hostSelector`. A workload that needs a GPU has to have the group reach GPU nodes *and* select that group itself.
 
+Which **host within the group** a workload lands on is the operator's to choose, and there is no value for it. Since 2.14.0 the replicas of a `WorkloadReplicaSet` — which is what a `WorkloadDeployment` creates — are spread: each replica goes to the eligible host running the fewest of its siblings, so a deployment fills the group's hosts evenly instead of landing arbitrarily. Ties break at random, and a workload that is not owned by a replica set still takes an arbitrary eligible host. Spreading applies when a workload is placed; already-placed workloads are not moved to rebalance.
+
 ### `runtime.ociCaPaths` and `runtime.hostGroups[].ociCaPaths`
 
 PEM bundles of additional CA certificates the host trusts when pulling artifacts (e.g., workload components, host component plugins, or washlet artifacts) from OCI registries. `runtime.ociCaPaths` applies chart-wide; the per-host-group form is additive. The chart renders entries as `--oci-ca-path` arguments (the paths must be mounted into the pod via `volumes`/`volumeMounts`).
@@ -710,20 +729,43 @@ Maps to the host's socket policy and connection quota flags. The chart renders t
 | `maxOutboundSocketConnectionsPerWorkload` | `256` | `--max-outbound-socket-connections-per-workload` |
 | `maxInboundSocketConnectionsPerWorkload` | `256` | `--max-inbound-socket-connections-per-workload` |
 | `maxHttpIngressConnections` | empty (a quarter of the descriptor limit, floor 256; since 2.9.0) | `--max-http-ingress-connections` |
+| `publishPorts` | `false` | `--publish-ports` (since 2.14.0) |
+| `publishBindAddress` | empty (the host's default, `127.0.0.1`; since 2.14.0) | `--publish-bind-address` |
+| `publishPortRange` | empty (any port the OS grants) | `--publish-port-range` (since 2.14.0) |
 
-`allowHostLoopback` and `denyPrivateRanges` render as presence flags, so setting them to `false` is the same as omitting them; only `denySpecialRanges` renders an explicit value. `ipNameLookupGrantLifetime` is delivered as an environment variable rather than a flag, so an older host image ignores it; the other keys in this table render as the host flags they name. `socketEgress` also gates host plugins' `allowedHosts` and address-range refusals (since 2.10.0). Since 2.11.0 it defaults to `enforce`, so a raw-socket connection outside the policy is refused rather than counted; set `count` while sizing a policy. `ipNameLookupGrantLifetime` bounds how long an address a workload resolved stays connectable — see [Name grants on raw sockets](../workload-security.mdx#name-grants-on-raw-sockets), which also covers why it is not a DNS TTL. See [Concurrency and connections](./concurrency-and-connections.mdx) and [Workload security](../workload-security.mdx) for what these bound. `publishPorts` and `publishPortRange` (which would publish a workload's listening ports out of the pod) appear in the values file but are not yet wired to the host; setting them has no effect. They are distinct from [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports) (pod container ports) and from a plugin's own [`ports`](#runtimehostgroupsplugins) reservations.
+`allowHostLoopback` and `denyPrivateRanges` render as presence flags, so setting them to `false` is the same as omitting them; only `denySpecialRanges` renders an explicit value. `ipNameLookupGrantLifetime` is delivered as an environment variable rather than a flag, so an older host image ignores it; the other keys in this table render as the host flags they name. `socketEgress` also gates host plugins' `allowedHosts` and address-range refusals (since 2.10.0). Since 2.11.0 it defaults to `enforce`, so a raw-socket connection outside the policy is refused rather than counted; set `count` while sizing a policy. `ipNameLookupGrantLifetime` bounds how long an address a workload resolved stays connectable — see [Name grants on raw sockets](../workload-security.mdx#name-grants-on-raw-sockets), which also covers why it is not a DNS TTL. See [Concurrency and connections](./concurrency-and-connections.mdx) and [Workload security](../workload-security.mdx) for what these bound. `publishPorts` lets a workload's declared [service ports](../../overview/workloads/services.mdx#declaring-and-publishing-ports) and a plugin's own `ports` bind a real address. It is wired to the host since 2.14.0; in 2.9.0 through 2.13.1 `publishPorts` and `publishPortRange` sat in the values file unwired, so setting them did nothing. Publishing fails closed: without `publishPorts` a declaration that sets `publish` fails its start rather than running unexposed. `publishBindAddress` defaults to loopback, which nothing outside the pod reaches — set `0.0.0.0` or the pod IP to accept traffic from outside, and list each published port under [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports) so the container exposes it. A **Workload** additionally needs its port granted to its namespace by [`operator.publishedPortRanges`](#operatorpublishedportranges); plugin ports do not. Two host flags have no chart key of their own — `--publish-readiness-timeout` (default `5s`, how long an accepted connection waits for the guest's listener, covering cold start and a supervised restart) and `--publish-max-connections` (default `256`) — so set those through [`extraArgs`](#runtimeenv-runtimeenvfrom-and-runtimeextraargs). These keys are distinct from [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports) (pod container ports) and from a plugin's own [`ports`](#runtimehostgroupsplugins) reservations.
 
 ### `runtime.hostGroups[].plugins`
 
-One declaration block configures host plugins of both kinds (since 2.9.0): native plugins built into the host (an entry with only an `id`) and [host component plugins](../../runtime/creating-host-component-plugins.mdx) (an entry with an `image` or `file` source). A native entry, and any entry carrying config, secrets, allowlists, or binding fields, is rendered into the host's config file rather than CLI arguments, so credentials never appear in the pod spec; a bare component entry (`id` plus a source) still renders as a `--host-plugin` argument. Component plugin entries need a host image with the `host-component-plugins` feature; see [`runtime.image.tag`](#runtimeimagetag). (The 2.10.0 fields `allowedHostLoopbackPorts` and `ports` join the file-backed set, since a `--host-plugin` argument cannot carry a nested list.) Each entry accepts:
+One declaration block configures host plugins of both kinds (since 2.9.0): native plugins built into the host (an entry with only an `id`) and [host component plugins](../../runtime/creating-host-component-plugins.mdx) (an entry with an `image` or `file` source). A native entry, and any entry carrying config, secrets, allowlists, or binding fields, is rendered into the host's config file rather than CLI arguments, so credentials never appear in the pod spec; a bare component entry (`id` plus a source) still renders as a `--host-plugin` argument. Component plugin entries need a host image with the `host-component-plugins` feature, which the default image carries since 2.14.0; see [`runtime.image.tag`](#runtimeimagetag). (The 2.10.0 fields `allowedHostLoopbackPorts` and `ports` join the file-backed set, since a `--host-plugin` argument cannot carry a nested list.) Each entry accepts:
 
 - **`config` / `configFrom` / `secretFrom`**: entry-wide configuration, layered under each binding's own.
 - **`workloadConfig`**: `deny` (the default), `warn`, or `allow`. Under `deny`, host-owned keys (connection, credential, and since 2.11.0 backend-address settings) come only from this declaration: a workload manifest that sets one or widens a grant ceiling is refused at deploy, and once any binding is declared for a plugin, so is a manifest naming a binding the declaration does not carry. `warn` behaves like `allow` but logs everything `deny` would refuse, for rehearsing a lockdown. `deny` refuses the keys a plugin claims or this entry sets, so what it covers grew in 2.11.0 when the multiplexed plugins began claiming their address keys — see the warning below.
 - **`hostOwnedKeys`**: additional keys to claim for the host under `deny`.
 - **`bindings`**: a map of label to `{config, configFrom, secretFrom}`. A component imports the plugin's interface under that label (the Component Model's `implements` clause), and the labeled import resolves against the binding's config layered over the entry's.
 - **`allowedHosts` / `allowedIpNameLookups`**: the plugin's own HTTP, DNS, and raw-socket egress grants. **Omitting all three of `allowedHosts`, `allowedIpNameLookups`, and `allowedHostLoopbackPorts` installs no ceiling**, so the plugin dials wherever its configuration points; an empty list is the same as omitting it. Naming any **one** of the three installs the ceiling, and the lists left empty then deny everything on their own surfaces — so an entry declaring only `allowedHostLoopbackPorts` denies the plugin every other endpoint. Since 2.10.0 they apply to native and component entries alike, and refusals follow the group's [`networking.socketEgress`](#runtimehostgroupsnetworking) mode. A native plugin that cannot enforce a declared ceiling fails host startup rather than ignoring it. Since 2.11.0 the multiplexed keyvalue, blobstore, messaging, and postgres plugins accept a ceiling too (declaring one on them previously failed host startup), checked per backend at every bind before any pooled connection is reused. Three details when writing one: `postgres`/`postgresql`, `redis`/`valkey`, and `rediss`/`valkeys` match as one scheme; a plaintext entry also admits its TLS form at the same endpoint (`nats://` admits `tls://`) but never the reverse; and a port-less entry means that client's default port (`redis` 6379, `postgres` 5432, `nats` 4222) rather than any port. Since 2.12.1 a url naming a hostname is also held to what it resolves to: the host looks the name up at each of those binds and puts every address it answers with through the address policies — `denySpecialRanges` and `denyPrivateRanges` constrain a named endpoint too, and a name resolving into loopback needs the same two-key grant a literal needs. The resolved addresses are not matched against `allowedHosts` themselves, so a name the list permits still needs no separate address entry. Before 2.12.1 such a name was matched only as written, so a permitted name answering with `127.0.0.1` or `169.254.169.254` reached the machine's loopback or a cloud metadata service past both policies. This is a bind-time check rather than a pin: the lookup is bounded at five seconds, a name that fails to resolve or does not resolve in that window is left to the plugin's own client, and a reconnect after the check is not judged again.
+
+  Since 2.14.0 an `allowedHosts` entry may be a `{host, tls}` record instead of a plain string, naming the trust and the client identity a TLS connection to that endpoint uses:
+
+  ```yaml
+  allowedHosts:
+    - "https://api.example.com"            # still a plain string
+    - host: cluster.internal:11207
+      tls:
+        trust: couchbase-ca                # a `trustBundles` entry
+        identity: couchbase                # an `identities` entry
+    - host: https://api.internal:443
+      tls:
+        identity: { caller: true }         # the calling workload's own X.509-SVID
+  ```
+
+  `tls: {}` uses the public roots and presents no identity. Declaring `tls` on an entry **implicitly requires TLS** for that endpoint: plaintext HTTP to it is refused, and HTTPS and gRPC use the matching trust. An identity &mdash; a named entry, or `{ caller: true }`, which presents the active attested caller's workload X.509-SVID over `wasi:http/client@0.3.x` &mdash; needs an exact host, never a `*.suffix`; a trust bundle may cover a `*.suffix` of two or more labels, but never `*` or `*.com`. A plugin whose declared trust cannot be applied fails to load rather than connecting without it. Non-HTTP component plugins use `wasi:sockets` with `wasi:tls/client`.
+
+  The guarantee differs by plugin kind. A component plugin is checked at the address a name resolved to, against [`networking.denySpecialRanges`/`denyPrivateRanges`](#runtimehostgroupsnetworking). A native plugin checks the endpoint and its resolved addresses before connecting, but its client can resolve the name again &mdash; use literal IP addresses where the checked address must be the one the client connects to.
 - **`allowedHostLoopbackPorts`**: ports the plugin may reach on the machine's loopback through `host.wasmcloud.internal` (since 2.10.0). A two-key grant like the workload field of the same name: inert unless the host also runs with `--allow-host-loopback`. Enforced in either `socketEgress` mode.
-- **`ports`**: ports a plugin may bind (`name` and `port`, optional `protocol` and `bind`; since 2.10.0). Entries with a `bind` address are reserved in the host's port table at load, and unspecified or loopback `bind` addresses are rejected. The per-plugin `publish` field is not yet supported and is rejected. (Unrelated to [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports), which are pod container ports.)
+- **`ports`**: ports a plugin may bind (`name` and `port`, optional `protocol`, and at most one of `bind` or `publish`; since 2.10.0). `port` is what the plugin binds on `127.0.0.1` in its own virtual network. Entries with a `bind` address are reserved in the host's port table at load, and unspecified or loopback `bind` addresses are rejected. Setting neither declares the port without exposing it.
+
+  `publish` is supported since 2.14.0 (it was rejected before): the host binds that real port at plugin start and splices accepted connections into the plugin's virtual listener, which is the only way a plugin serving a protocol other than HTTP can be reached from outside the process. TCP only &mdash; a UDP port may be declared or directly bound, but not published. Published ports reserve from the same port table as the HTTP ingress and direct-bind ports, so a collision fails the start with both holders named, and a stopped plugin releases its reservations. Publishing needs the host group's [`networking.publishPorts`](#runtimehostgroupsnetworking), or the plugin fails to start rather than running unexposed; unlike a Workload's ports, a plugin's are not subject to [`operator.publishedPortRanges`](#operatorpublishedportranges). A published port carries no host-asserted workload identity, so a plugin serving both a port and a capability has to authenticate the port in its own protocol. (Unrelated to [`runtime.hostGroups[].ports`](#runtimehostgroupsvolumes-volumemounts-and-ports), which are pod container ports.)
 - Component-plugin-only fields: `maxRestarts`, `digest` (an OCI digest pin).
 - **`volumes` / `volumeMounts`**: directories the plugin can read, rendered by the chart since 2.12.3 (in 2.12.2 an entry carrying either one failed rendering, and the fields reached only `wash host` and `wash dev`). Component entries only. A volume is an ordinary Pod volume source — `configMap`, `secret`, `persistentVolumeClaim`, `csi`, `emptyDir` and the rest, but not `gitRepo` or `flexVolume`, which can run commands on the node — and the chart mounts it into the host container under `/var/lib/wasmcloud/host-plugin-volumes/<id>/<name>`, which is the path the generated config names. A node `hostPath` additionally has to sit inside [`pluginHostPaths.allowed`](#runtimehostgroupspluginhostpaths). The host container's mount mirrors the plugin's: it is read-only only when every `volumeMounts` entry for that volume sets `readOnly: true`, so the host container gets no more access than the plugin. See [Host directories a plugin can read](../../runtime/creating-host-component-plugins.mdx#host-directories-a-plugin-can-read) for the full rule list and the refusals `helm template` raises.
 
@@ -797,6 +839,28 @@ A workload outside the grant fails to deploy, with one exception: on `wasmcloud-
 
 Two constraints to know before designing around this. Only `plugins` entries and bindings may name a `pluginSecrets` entry — a workload manifest cannot. And while an entry's own `secretFrom` names one, no other plugin on the host may serve the same interface, or a workload's plain import would route around the grant; the host refuses to start in that case.
 
+### `runtime.hostGroups[].trustBundles` and `runtime.hostGroups[].identities`
+
+Named TLS material a plugin's `allowedHosts[].tls` selects (since 2.14.0). Both are maps of a name to a Secret reference:
+
+```yaml
+runtime:
+  hostGroups:
+    - name: default
+      trustBundles:
+        couchbase-ca: { secretName: couchbase-ca, caKey: ca.crt, roots: replace }
+      identities:
+        couchbase: { secretName: couchbase-client, certKey: tls.crt, keyKey: tls.key }
+```
+
+A `trustBundles` entry names a Secret in the release namespace and the key holding the PEM bundle, or `ca`, a path already in the image. `roots` is `add` (the default &mdash; the public roots as well) or `replace`.
+
+An `identities` entry names the Secret and the keys holding the certificate chain and its key; a `kubernetes.io/tls` Secret supplies `tls.crt`/`tls.key`. You can also give `cert`/`key` paths already in the image. The host re-reads a Secret-backed identity every `refresh` (default `30s`), so rotating the Secret reaches new connections without a restart.
+
+Two timing details are worth knowing before you rely on rotation. Rotation reaches **new handshakes only**, and pooled plugin connections are closed when a named identity rotates. Expiry is stricter: while a certificate has expired, new connections that would offer it are **refused rather than made without it** &mdash; immediately for new HTTP requests, even over pooled connections, and at the next handshake for NATS and `wasi:tls`.
+
+The chart mounts this material read-only and owner-read-only (mode `0400`), owned by root, so a non-root host reads it through the `fsGroup` Kubernetes applies. If a host group declares either map, the chart **fails rendering** unless `runtime.podSecurityContext.fsGroup` is set (the default is `65532`) or the host runs as root.
+
 ### `runtime.hostGroups[].wasmcloudNatsUrl`
 
 The default NATS address for the [`wasmcloud:nats` plugin's](../host-interface-configuration.mdx#wasmcloudnats) per-workload connections (since 2.9.0; rendered as `--wasmcloud-nats-url`). Empty means the group's data NATS URL and its TLS settings; when set, the data plane's TLS does not carry over. The inherited bundle is address and TLS only, never credentials; provide credentials through the plugin's `plugins` entry.
@@ -823,7 +887,7 @@ Additional IP SANs for the host group's generated TLS certificate; needed when c
 
 ### `runtime.image.tag`
 
-Defaults to the chart's `appVersion`; leave unset to track the chart release. To run [host component plugins](../../runtime/creating-host-component-plugins.mdx), set it to the release's all-features tag (`{{WASMCLOUD_VERSION}}-all-features`, since 2.10.0), which carries the `host-component-plugins` feature; a per-host-group `hostGroups[].image` overrides it for one group, so only the group that needs plugins runs the larger image.
+Defaults to the chart's `appVersion`; leave unset to track the chart release. Since 2.14.0 the default image carries the `host-component-plugins` feature, so [host component plugins](../../runtime/creating-host-component-plugins.mdx) need no image change. Between 2.10.0 and 2.13.1 they required the release's all-features tag (`<version>-all-features`); that tag is still published but no longer differs in the features a plugin needs. A per-host-group `hostGroups[].image` still overrides this value for one group.
 
 ## Related documentation
 

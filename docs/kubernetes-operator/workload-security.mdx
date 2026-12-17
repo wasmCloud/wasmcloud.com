@@ -155,6 +155,27 @@ Since 2.10.0 the host can present a client certificate on components' outbound H
 The identity is host-wide, which on Kubernetes means host-group-wide, since a group's hosts share one configuration. Every workload authenticates as it, so a workload with broad `allowedHosts` can cause the host to disclose the certificate to an arbitrary endpoint. Pair it with narrow `allowedHosts`, and keep untrusted workloads on a host group without an identity.
 :::
 
+### Host component plugins have their own TLS grants
+
+Since 2.14.0 a host component plugin **no longer inherits the host's HTTP client identity**. A plugin that declares no TLS grant is given an explicitly empty policy, so it never presents the host-wide certificate described above &mdash; which closes the disclosure path in that warning for plugins, but is a breaking change for any plugin that relied on it.
+
+Declare what the plugin may present and trust on its `allowedHosts` entries instead, naming material from its host group's [`trustBundles` and `identities`](./operator-manual/helm-values.mdx#runtimehostgroupstrustbundles-and-runtimehostgroupsidentities):
+
+```yaml
+allowedHosts:
+  - host: cluster.internal:11207
+    tls:
+      trust: couchbase-ca
+      identity: couchbase
+  - host: https://api.internal:443
+    tls:
+      identity: { caller: true }
+```
+
+`{ caller: true }` presents the **calling workload's** own X.509-SVID rather than a shared one, so the peer authenticates the workload that actually made the request instead of the plugin or the host. A plugin's HTTPS takes its declared trust from its first request, and a handler that cannot apply it fails the plugin's start rather than sending without it.
+
+Two related changes land with it. Component plugin `wasi:tls` connections now require a grant too: add `tls: {}` to a whole-host grant for the public roots, or select named bundles and identities. In practice this only affects custom builds, since `wasi:tls` is not compiled into any published `wash` binary or image. And pooled plugin connections are closed when a named identity rotates, so a rotation reaches the next request rather than lingering on an open connection.
+
 ## Ingress TLS and client certificates
 
 A host that serves HTTP can present a certificate (`--tls-cert-path` with `--tls-key-path`, or `runtime.hostGroups[].http.tls` on Kubernetes). Adding a client CA with `--tls-ca-path` turns that into mutual TLS.
@@ -176,17 +197,33 @@ Two related changes land with it:
 
 Since 2.13.0 a workload can run with a cryptographic identity — a SPIFFE X.509 SVID and JWT-SVID the host holds on its behalf. The host presents the SVID for outbound mTLS; verifies a peer's X.509-SVID against the trust bundle for that peer's own trust domain, federated domains included; and, for Amazon S3, S3 Object Lambda and S3 on Outposts, exchanges the JWT-SVID at AWS STS through `AssumeRoleWithWebIdentity` and re-signs the request's SigV4 signature with the temporary credentials, so no AWS key reaches the guest.
 
-A `Workload` names an identity through `spec.identityRef`. A host reports in its heartbeat that it understands the field, which the operator records as `status.workloadIdentity` and uses when placing such a workload. That flag is a protocol-version marker — every 2.13.0 host reports `true`, older hosts `false` — not a signal that an issuer is configured; the host reports *that* through its `runtime.wasmcloud.dev/verifies-identity-leases` label.
+A `Workload` names an identity through `spec.identityRef`. A host advertises that it understands the field with the label `runtime.wasmcloud.dev/accepts-workload-identity: "true"`, which the operator records as `status.workloadIdentity` and uses when placing such a workload. 2.13.0 carried this in a dedicated heartbeat field instead; since 2.13.1 the host sends that field as `false` and advertises the label, keeping the legacy field out of protobuf JSON for strict older readers. The operator accepts either encoding, so hosts and operator can be upgraded in either order. The flag marks what the host understands, not that an issuer is configured; the host reports *that* through its `runtime.wasmcloud.dev/verifies-identity-leases` label.
 
 The signed lease binds the identity to one placement — host, workload, namespace, identity name, approved digests, verified owner, a sequence number and an expiry. Everything else travels alongside it unsigned: config, secret grants, `allowedHosts`, volumes, and the identity's presentation policy (JWT audiences, ingress hosts, mTLS destinations) remain the control plane's to authorize.
 
-:::info[What 2.13.0 ships, and what it does not]
-wasmCloud ships the host and operator side of this: the host holds and renews credentials and fails closed when a lease lapses, and the operator signs and renews scheduling leases when started with `--workload-identity-config`. That file is JSON naming a key ID, the per-namespace identity policies, and a `private_key_file` — the Ed25519 signing key lives in a separate PKCS#8 PEM resolved relative to the config's directory, so it takes two mounted files, not one.
+:::info[The host carries the mechanism; a control plane carries the authority]
+This is a deliberate split. The host is the enforcement point: it holds and renews credentials, presents them only on the connections a grant names, and fails closed when a lease lapses. The operator signs and renews scheduling leases when started with `--workload-identity-config`. That file is JSON naming a key ID, the per-namespace identity policies, and a `private_key_file` — the Ed25519 signing key lives in a separate PKCS#8 PEM resolved relative to the config's directory, so it takes two mounted files, not one.
 
-It does **not** ship the `WorkloadIdentity` resource itself or an identity issuer. There is no `WorkloadIdentity` CRD in the chart's `crds/` directory — `identityRef` is a plain name reference, and a control plane that defines that resource has to supply it, along with the approved component digests and the signed lease. A host given an `identityRef` with no issuer refuses the workload.
+Policy sits above that line: the `WorkloadIdentity` resource `identityRef` names, the issuer that mints SVIDs, and the approved component digests belong to a control plane, and none of them ship in the chart. Keeping them there keeps them off the data path — a credential never travels through a control plane to reach a workload, and the component never holds one at all. A host given an `identityRef` it cannot resolve to an issuer refuses the workload rather than running it unauthenticated.
 
-The chart has no values for any of this either. `--workload-identity-config` is reachable through [`operator.extraArgs`](./operator-manual/helm-values.mdx#operatorenv-operatorenvfrom-and-operatorextraargs) with the key mounted via [`operator.volumes`](./operator-manual/helm-values.mdx#operatorvolumes-and-operatorvolumemounts), but there is no first-class value for it yet. Treat workload identity in 2.13.0 as a foundation for a control plane to build on rather than a feature to switch on in a stock install.
+`--workload-identity-config` has no first-class chart value. Reach it through [`operator.extraArgs`](./operator-manual/helm-values.mdx#operatorenv-operatorenvfrom-and-operatorextraargs), with the key mounted via [`operator.volumes`](./operator-manual/helm-values.mdx#operatorvolumes-and-operatorvolumemounts).
 :::
+
+### Scoping inbound federation to named peers
+
+Through 2.13.1 the host held every peer trust bundle any workload on it needed, so a federated peer's callers were verifiable on *every* workload's ingress, not only the workloads meant to accept them.
+
+Since 2.14.0 an identity grant can list the peer trust domains its workload accepts. That workload's ingress then verifies callers from the host's own trust domain and those peers only. A grant that does not list any keeps the earlier behavior, so this is opt-in.
+
+Placement follows support: a host that understands the list advertises the `identity-peer-trust-domains` [feature label](./crds.mdx), and the operator places a workload whose policy sets the list only on such a host &mdash; an older host would reject the start request outright.
+
+### Changing a grant without restarting the workload
+
+A running workload's JWT-SVID audiences, mTLS destinations and ingress hosts were fixed when it started, so granting a new STS audience meant restarting it. Since 2.14.0 a renewal can carry a **grown** grant and the host applies what it adds. A grant that *drops* anything is still refused, and the lease lapses rather than continuing to serve the old grant &mdash; so a revocation is never quietly ignored.
+
+One side effect is worth knowing: a pooled connection opened before its destination was granted carries no client certificate and skipped the SPIFFE server check, so the host closes it once the destination is granted rather than reusing it.
+
+The host can also replace its X.509-SVID trust bundle in place, which is what a SPIFFE CA rollover needs &mdash; publish an overlapping bundle, switch the signer, drop the old CA &mdash; without a host restart at each step.
 
 ## Owner-qualified grants
 
