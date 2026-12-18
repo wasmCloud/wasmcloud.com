@@ -35,7 +35,11 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import sharp from '../node_modules/sharp/lib/index.js';
+// Resolved by package name so it follows sharp's own `exports` map: 0.35
+// moved the entry point from `lib/index.js` to `dist/index.mjs`, and a
+// hardcoded path breaks on upgrade. Node walks up from `scripts/` to the
+// repo's `node_modules`.
+import sharp from 'sharp';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -117,36 +121,59 @@ function hex(cx, cy, r) {
 /**
  * The per-release element. Swap this for a new release.
  *
- * 2.12: a honeycomb lattice, one cell per host, each carrying the same inner
- * form — the shape of a WorkloadDaemonSet. Uniformity is the point, so the
- * cells are identical and only the two cells crossing the canvas edge are
- * clipped. Opacities stay in the series' range (fills 0.02-0.26, strokes
+ * 2.14: a closed boundary with three ports opened through it. The outer
+ * hexagon is the workload's virtual network, the seven cells inside are what
+ * runs there, and the three channels crossing the right edge are declared
+ * ports the host publishes — the rest of the boundary stays shut. The
+ * terminals are yellow because publishing is the one thing here that leaves
+ * the sandbox. Opacities stay in the series' range (fills 0.02-0.26, strokes
  * 0.09-0.24) so the lockup and numeral keep the contrast.
  */
 function composition() {
-  const R = 118; // cell radius: width R*sqrt(3) = 204.4, height 236
-  const dx = R * Math.sqrt(3);
-  const dy = R * 1.5;
-  const originX = 1500;
-  const originY = 238;
-  const cells = [];
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col < 5; col++) {
-      const cx = originX + col * dx + (row % 2 ? dx / 2 : 0);
-      const cy = originY + row * dy;
-      if (cx - R > W + R || cy - R > H) continue;
-      cells.push(
-        `  <polygon points="${hex(cx, cy, R)}" fill="none" stroke="#00c389" stroke-opacity="0.20" stroke-width="2"/>\n` +
-          `  <polygon points="${hex(cx, cy, R * 0.46)}" fill="url(#tealFill)" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>`,
-      );
-    }
-  }
-  // A soft wash behind the lattice, so it reads as one field rather than a
-  // scatter, and one larger ring anchoring it to the right edge.
+  // The boundary: the workload's virtual network, drawn as one pointy-top
+  // hexagon. Its right edge is vertical, which is what the ports cross.
+  const bx = 1830;
+  const by = 600;
+  const BR = 400;
+  const edgeX = bx + BR * Math.cos(Math.PI / 6); // 2176.4
+
+  // What runs inside: a seven-cell flower, one centre plus six neighbours.
+  const r = 120;
+  const dx = r * Math.sqrt(3);
+  const dy = r * 1.5;
+  const cells = [
+    [bx, by],
+    [bx + dx, by],
+    [bx - dx, by],
+    [bx + dx / 2, by - dy],
+    [bx - dx / 2, by - dy],
+    [bx + dx / 2, by + dy],
+    [bx - dx / 2, by + dy],
+  ].map(
+    ([cx, cy]) =>
+      `  <polygon points="${hex(cx, cy, r)}" fill="none" stroke="#00c389" stroke-opacity="0.20" stroke-width="2"/>\n` +
+      `  <polygon points="${hex(cx, cy, r * 0.44)}" fill="url(#tealFill)" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>`,
+  );
+
+  // Three published ports. Each channel starts inside the boundary, crosses
+  // the edge, and ends in a small terminal outside it.
+  const ports = [480, 600, 720].map((y) => {
+    const x0 = edgeX - 120;
+    const x1 = edgeX + 130;
+    return (
+      `  <rect x="${x0.toFixed(1)}" y="${(y - 13).toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="26" rx="13" ` +
+      `fill="#ffb600" fill-opacity="0.07" stroke="#ffb600" stroke-opacity="0.22" stroke-width="2"/>\n` +
+      `  <polygon points="${hex(x1 + 38, y, 30)}" fill="#ffb600" fill-opacity="0.16" stroke="#ffb600" stroke-opacity="0.24" stroke-width="2"/>`
+    );
+  });
+
+  // A soft wash behind it all, so the boundary reads as a field rather than
+  // an outline, and the boundary stroke last so the channels sit under it.
   return `
-  <polygon points="${hex(1880, 600, 520)}" fill="#ffffff" fill-opacity="0.022"/>
+  <polygon points="${hex(bx, by, 560)}" fill="#ffffff" fill-opacity="0.022"/>
 ${cells.join('\n')}
-  <polygon points="${hex(1880, 600, 560)}" fill="none" stroke="#00c389" stroke-opacity="0.16" stroke-width="3"/>`;
+${ports.join('\n')}
+  <polygon points="${hex(bx, by, BR)}" fill="none" stroke="#00c389" stroke-opacity="0.22" stroke-width="3"/>`;
 }
 
 const lockup = await lockupInline();

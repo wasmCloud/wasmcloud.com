@@ -1,0 +1,197 @@
+---
+title: 'wasmCloud 2.14.0: Plugins by default, published ports, and credentials your components never hold'
+authors: [ericgregory]
+date: '2026-12-17'
+description: 'wasmCloud 2.14.0 ships host component plugins on by default, lets a service publish a declared port through the sandbox, gives host plugins their own TLS trust and identity grants, and completes the workload identity story that began in 2.13.0.'
+slug: wasmcloud-2-14-0-release
+about: wasmCloud
+image: './images/2.14-blog-header.webp'
+mentions: [WebAssembly, Kubernetes, wash, WASI, ComponentModel, NATS, capabilityBasedSecurity, denyByDefault, ambientAuthority]
+---
+
+![wasmCloud 2.14.0 release banner](./images/2.14-blog-header.webp)
+
+[wasmCloud 2.14.0](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.0) is now available, building on the last few releases to bring a set of new features around host components and identity:
+
+- **Host component plugins are enabled by default.** The feature that makes a WebAssembly component a host capability no longer needs a custom build or a special image. `wash host` and `wash dev` load plugins out of the box
+- **A service can publish a port.** Declare the ports your service listens on, and ask the host to bind one on a real address — the first thing in wasmCloud that deliberately crosses the workload's network boundary, so it is off by default and fails closed
+- **Host plugins get their own TLS trust and identity.** A plugin no longer inherits the host's client certificate. It declares what it trusts and what it presents, per destination — including the calling workload's own SPIFFE identity
+- **Workload identity, finished.** 2.13.0 gave workloads a cryptographic identity the host holds on their behalf. 2.14.0 scopes federation per workload, grows a grant without a restart, and rotates a SPIFFE CA in place
+
+{/* truncate */}
+
+## At a glance
+
+| Area | 2.12.3 | 2.14.0 |
+|---|---|---|
+| Host component plugins | opt-in Cargo feature; CLI refused them outright | on by default in `wash`, `wash host`, `wash dev` and the default image |
+| Loading a project's plugins | silent | `wash host` lists them and asks, defaulting to no |
+| A service's ports | internal to the workload, undeclared | declared in the manifest; one can be published on a real address |
+| A plugin's outbound TLS | inherited the host's client identity | its own `allowedHosts[].tls` trust and identity grants |
+| `wasi:http` to your own service | impossible | `service.wasmcloud.internal`, if `allowedHosts` names it |
+| A component exporting `wasi:cli/run` | deployed and idled | callable by a service or a host plugin |
+| Workload secrets from a plugin | operator-declared only | a Workload can reference an entry with `pluginSecretFrom` |
+| Replica placement | arbitrary eligible host | spread across the hosts running the fewest siblings |
+| Mixed-version upgrades | a new field could be silently dropped | hosts advertise features; the operator won't place without them |
+
+## Plugins, without the asterisk
+
+[Host component plugins](/docs/runtime/creating-host-component-plugins) have had an awkward footnote since they arrived: they were behind the `host-component-plugins` Cargo feature, which wasn't in the default build. On Kubernetes you pointed `runtime.image.tag` at a separate `-all-features` image. On your laptop you were out of luck entirely — the released `wash` binary didn't just ignore a plugin declaration, it refused to start with one.
+
+In 2.14.0 the feature is on by default in both `wash` and `wash-runtime`. The released binary carries it, the default image carries it, and `wash dev` picks up a `dev.plugins` entry with no ceremony. The `-all-features` tag is still published, but it no longer adds anything a plugin needs — you can leave `runtime.image.tag` alone.
+
+Note: the feature no longer pulls in `wasi-tls`, which is not a default and is not compiled into any published binary or image. A plugin that imports `wasi:tls` still needs a build with that feature. Plugin HTTP TLS grants, which is what most plugins actually want, don't depend on it.
+
+### Loading plugins on by default means asking first
+
+Of course, turning something on by default changes its threat model. `wash host` loads the `host.plugins` entries from the `.wash` config of whatever directory it runs in — and a cloned repository or a project template can declare a plugin that mounts your home directory, reads your secrets, and reaches any host it likes.
+
+So `wash host` now reads the project config on its own first, lists every component plugin it declares with its source and everything the declaration hands it — `hostPath` volumes, secrets, egress allowlists, `configs` entries, inline config, listening ports — and asks. **The prompt defaults to no.** A non-interactive run refuses unless you pass `--trust-project-plugins` (`WASH_TRUST_PROJECT_PLUGINS`).
+
+The check runs the moment the config is read, before `wash host` connects to NATS and before any `configs:` or `secrets:` source is touched, so declining costs you no connect timeout and a plugin you declined never has its sources read. Plugins from your *user* config — including `--user-config`, which the Helm chart uses — and from an explicit `--host-plugin` flag are never asked about. Those you chose.
+
+## Publishing a port
+
+A wasmCloud service is the "localhost" of its workload. It binds `127.0.0.1`, components in the same workload connect to it, and nothing outside the workload can reach it. That isolation is the point, and it is why two workloads on one host can both listen on 8080 without noticing each other.
+
+But a service that speaks a protocol other than HTTP had no way out at all. Since 2.14.0 a service declares the ports it listens on, and may ask the host to bind one on a real address:
+
+```yaml
+service:
+  image: ghcr.io/example/cache-service:0.1.0
+  ports:
+    - name: cache
+      port: 6379
+    - name: admin
+      port: 9000
+      publish: 31900
+```
+
+`port` is still what the service binds inside the virtual network: nothing about the service changes. `publish` is the real port the host binds, splicing accepted connections into the service's listener. A port declared without `publish` stays internal.
+
+Now, since this is the one thing in wasmCloud that deliberately leaves the sandbox, it needs to be wrapped accordingly. Publishing is off unless the host is started with `--publish-ports`, and **a declaration that sets `publish` on a host without it fails its start** rather than running unexposed — a manifest that expects a reachable port never quietly gets an unreachable one. The bind address defaults to loopback rather than `0.0.0.0`, so exposing a port to the network means naming the interface. And on Kubernetes the operator has to grant the port to the workload's namespace through `operator.publishedPortRanges`, which **grants nothing by default**:
+
+```yaml
+operator:
+  publishedPortRanges:
+    team-a: "31000-31099"
+    team-b: ["31100-31199", 31250]
+```
+
+A host publishes a port for one workload at a time whatever its namespace, so on shared hosts whichever workload gets there first holds it. Per-namespace ranges are what stop one tenant taking a port another tenant expects to serve on.
+
+`wash dev` is the deliberate exception: publishing is on, bound to loopback, with no flag. You already trust the code you're developing, and a flag to reach a port on your own machine adds friction without adding safety.
+
+Host component plugins can publish a declared port the same way, which is how a plugin serving a non-HTTP protocol becomes reachable at all.
+
+### Reaching your own service over HTTP
+
+A smaller gap closed alongside it. Raw sockets could always reach a workload's service by resolving `service.wasmcloud.internal`, but `wasi:http` had no route in, because `localhost` and `127.0.0.1` over HTTP mean the machine rather than the workload. A component simply could not make an HTTP call to its own service.
+
+It can now, by that same name. The name has to be listed in the component's `allowedHosts` — `*` does not grant it, on the principle that `*` grants the internet and not the things inside your own boundary. It's plaintext HTTP only; an HTTPS request to a service name is refused rather than falling through to DNS.
+
+## What a component never holds
+
+The through-line from 2.13.0 to 2.14.0 is workload identity, and it's worth stating the shape of it plainly, because it's easy to describe as a list of features and miss the design.
+
+A component running on wasmCloud never holds a real credential. It gets a placeholder. The host swaps in the real secret only in the headers and destinations that have been declared for it — and the host is also what presents mTLS identities, signs AWS SigV4 requests, and federates to STS. You can't leak what you don't have: a component that is compromised, or an agent talked into dumping its environment by a prompt injection, has nothing to give up but a placeholder.
+
+That split runs all the way down. **wasmCloud carries the mechanism** — the host holds and renews credentials, presents them only where a grant names, and fails closed when a lease lapses. **A control plane carries the authority** — the identity resource, the issuer, the approved digests, the signed snapshot. Keeping policy up there keeps it off the data path: a credential never travels through a control plane to reach a workload. Neither half is a stand-in for a missing piece of the other; this is the architecture.
+
+2.13.0 shipped the host and operator side of that: a SPIFFE X.509-SVID and JWT-SVID the host holds for the workload, outbound mTLS, peer verification across federated trust domains, and AWS STS federation with SigV4 re-signing, so no AWS key reaches the guest. 2.13.1, a day later, hardened it — federated SVID leaf constraints, binding each credential store to one host, enforcing the host wire limit on signed leases, redacting URI userinfo in credential audits.
+
+2.14.0 fills in what a control plane needs to operate it over time:
+
+- **Federation scoped per workload.** The host holds every peer trust bundle any workload on it needs, which meant a federated peer's callers were verifiable on *every* workload's ingress. An identity grant can now list the peer trust domains its workload accepts, and that workload's ingress verifies only the host's own domain and those peers. A grant that lists none keeps the old behavior, so it's opt-in
+- **Growing a grant without a restart.** A workload's JWT-SVID audiences, mTLS destinations and ingress hosts were fixed at start, so granting a new STS audience meant restarting it. A renewal can now carry a grown grant and the host applies what it adds. A grant that *drops* anything is still refused and the lease lapses — a revocation is never quietly ignored
+- **Rotating a CA in place.** A SPIFFE CA rollover publishes an overlapping bundle, switches the signer, then drops the old CA. Each of those steps used to need a host restart. The host can now replace its X.509-SVID trust bundle in place
+- **Letting an issuer name the SPIFFE ID.** The host builds its own X.509 CSR with no URI SAN, which an issuer forwarding to something like SPIRE's `MintX509SVID` couldn't work with. An issuer can now supply the ID; it must have a path and sit in the host's trust domain, and the host discards an SVID that names a different one
+
+### Plugins carry identity too
+
+The same thinking reached host component plugins, and this one is a breaking change worth reading twice: **a component plugin no longer inherits the host's HTTP client identity.** A plugin that declares no TLS grant is given an explicitly empty policy, so it can't present the host-wide certificate by accident.
+
+Instead it declares trust and identity per destination, on its `allowedHosts` entries:
+
+```yaml
+allowedHosts:
+  - host: cluster.internal:11207
+    tls:
+      trust: couchbase-ca
+      identity: couchbase
+  - host: https://api.internal:443
+    tls:
+      identity: { caller: true }
+```
+
+`trust` and `identity` name entries from the host group's new `trustBundles` and `identities` maps, both Secret-backed. `{ caller: true }` is the interesting one: it presents the **calling workload's** own X.509-SVID, so the peer authenticates the workload that actually made the request rather than the plugin or the host.
+
+Declaring `tls` on an entry implicitly requires TLS for that endpoint, and a plugin whose declared trust can't be applied fails to load rather than connecting without it. Secret-backed identities are re-read every 30 seconds by default, so rotating a Secret reaches new connections without a restart — and pooled connections are closed when a named identity rotates, so the rotation actually takes effect.
+
+## Workload-referenced plugin secrets
+
+Since 2.12.0 a secret could come from a host plugin at bind time rather than a Kubernetes Secret, but only the operator could wire it up — a workload manifest couldn't name one. Since 2.14.0 it can, through `spec.pluginSecretFrom`:
+
+```yaml
+spec:
+  pluginSecretFrom:
+    - name: workload-secrets
+    - name: billing-api
+      keys:
+        - key: token
+          as: api-token
+```
+
+What a workload may reach is deliberately narrow. Only entries that no *other* plugin binds — anything claimed by another host plugin stays plugin-only. Never a workload identity or a host-only broker credential. And the entry's own `workloads` grant still applies, checked by the host on every bind. The values are served by the built-in `wasmcloud-secrets` plugin and never pass through the operator or a Kubernetes Secret.
+
+The component's own WIT imports decide what it gets: whether it receives opaque handles or can actually read them follows from what it imports, with no `hostInterfaces` entry required.
+
+## Upgrades that don't lose fields
+
+Every new field above has the same problem: an older host rejects a start request carrying something it doesn't understand. During a rolling upgrade that could mean a workload starting with a field silently dropped — exactly the failure mode you don't want from a security field.
+
+So hosts now advertise what they act on. A host sends a label of the form `runtime.wasmcloud.dev/feature.<name>: "true"` in its heartbeat, copied onto the `Host` object; 2.14.0 defines `plugin-secret-refs`, `identity-peer-trust-domains` and `service-ports`. The operator works out which features a workload's start request uses and won't place it on a host that doesn't advertise them.
+
+The practical effect: during an upgrade, a workload using a new field **waits** rather than starting wrong. If a workload stays unplaced after an upgrade with `HostSelection=False`, check the feature labels on your `Host` objects.
+
+Labels were chosen over new protobuf fields precisely so the heartbeat stays readable by an operator that would refuse an unknown field.
+
+## Also in this release
+
+- **Replicas spread across hosts.** The replicas of a `WorkloadReplicaSet` — what a `WorkloadDeployment` creates — each go to the eligible host running the fewest of their siblings, instead of landing arbitrarily. There's no setting; ties break at random, and already-placed workloads aren't moved to rebalance
+- **A component's `wasi:cli/run` is callable.** A component exporting `wasi:cli/run` used to deploy and idle, because nothing called it. A workload's service or a host plugin can now import `run` and reach it. A callee that leaves through `wasi:cli/exit` answers with its status instead of faulting the caller's store
+- **The Redis keyvalue backend has a response timeout.** It had none, so a server that stopped answering on a half-open connection held every call until the kernel gave up — about fifteen minutes on Linux. It now waits 30 seconds by default, still overridable with `backend-response-timeout-ms`
+- **Postgres results are bounded** by `max_result_bytes`, counted against decoded size, with numeric, money and json decoded to bounded text
+- **`wash new` templates are hardened**: symlinks that escape the repository are refused, and the output directory is claimed before cloning
+- The operator and gateway are built with **Go 1.27.5**
+
+## Before you upgrade
+
+**Apply the CRDs first.** 2.14.0 changes five of the six: the four workload CRDs gain `spec.pluginSecretFrom` and `spec.service.ports`, and `Host` gains a top-level `reservedPorts`. Here a skipped apply loses the feature rather than just moving an error, since the operator only sends a field a host advertises support for.
+
+**Check plugins that relied on the host's client identity.** A component plugin no longer inherits it. If a plugin authenticated to a peer with the host-wide certificate, declare an `allowedHosts` TLS identity grant for that destination or it will connect without one.
+
+**Custom builds that use `wasi:tls` in a plugin need both features.** `host-component-plugins` no longer implies `wasi-tls`, and component plugin `wasi:tls` connections now require a TLS grant in `allowedHosts`. Neither affects the published binaries or images, which don't carry `wasi-tls` at all.
+
+**Nothing to do for the all-features image.** If you pinned `runtime.image.tag` to `-all-features` for plugins, you can drop the pin. Leaving it does no harm.
+
+**Published ports grant nothing by default.** If you set `networking.publishPorts` on an earlier chart, be aware it did nothing before 2.14.0 and does something now — and that a workload still needs its namespace listed in `operator.publishedPortRanges`.
+
+```bash
+helm pull oci://ghcr.io/wasmcloud/charts/runtime-operator --version 2.14.0 --untar --untardir /tmp/wasmcloud-chart
+kubectl apply --server-side -f /tmp/wasmcloud-chart/runtime-operator/crds/
+helm upgrade wasmcloud oci://ghcr.io/wasmcloud/charts/runtime-operator --version 2.14.0 --namespace wasmcloud
+```
+
+Adjust the release name and namespace to your install, and pass `helm upgrade` the same values files you installed with.
+
+## Keep reading
+
+- [Workload security](/docs/kubernetes-operator/workload-security), including [workload identity](/docs/kubernetes-operator/workload-security#workload-identity) and [plugin TLS grants](/docs/kubernetes-operator/workload-security#host-component-plugins-have-their-own-tls-grants)
+- [Services](/docs/overview/workloads/services), including [declaring and publishing ports](/docs/overview/workloads/services#declaring-and-publishing-ports)
+- [Creating host component plugins](/docs/runtime/creating-host-component-plugins)
+- [Secrets and configuration](/docs/kubernetes-operator/operator-manual/secrets-and-configuration) for `pluginSecretFrom`
+- [Verify wasmCloud releases](/docs/verify-releases)
+- [The full changelog](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.0)
+
+As always, if you have questions, join us in the [wasmCloud Slack](https://slack.wasmcloud.com/) or at the [weekly community meeting](/community).
