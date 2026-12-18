@@ -11,9 +11,9 @@ mentions: [WebAssembly, Kubernetes, wash, WASI, ComponentModel, NATS, capability
 
 ![wasmCloud 2.14.0 release banner](./images/2.14-blog-header.webp)
 
-[wasmCloud 2.14.0](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.0) is now available. This post covers 2.13.0, 2.13.1 and 2.14.0 together — we didn't publish a 2.13.0 announcement, and the three releases tell one story better than three would.
+[wasmCloud 2.14.0](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.0) is now available, building on the last few releases to bring a set of new features around host components and identity:
 
-- **Host component plugins are on by default.** The feature that makes a WebAssembly component a host capability no longer needs a custom build or a special image. `wash host` and `wash dev` load plugins out of the box
+- **Host component plugins are enabled by default.** The feature that makes a WebAssembly component a host capability no longer needs a custom build or a special image. `wash host` and `wash dev` load plugins out of the box
 - **A service can publish a port.** Declare the ports your service listens on, and ask the host to bind one on a real address — the first thing in wasmCloud that deliberately crosses the workload's network boundary, so it is off by default and fails closed
 - **Host plugins get their own TLS trust and identity.** A plugin no longer inherits the host's client certificate. It declares what it trusts and what it presents, per destination — including the calling workload's own SPIFFE identity
 - **Workload identity, finished.** 2.13.0 gave workloads a cryptographic identity the host holds on their behalf. 2.14.0 scopes federation per workload, grows a grant without a restart, and rotates a SPIFFE CA in place
@@ -40,11 +40,11 @@ mentions: [WebAssembly, Kubernetes, wash, WASI, ComponentModel, NATS, capability
 
 In 2.14.0 the feature is on by default in both `wash` and `wash-runtime`. The released binary carries it, the default image carries it, and `wash dev` picks up a `dev.plugins` entry with no ceremony. The `-all-features` tag is still published, but it no longer adds anything a plugin needs — you can leave `runtime.image.tag` alone.
 
-One caveat worth knowing: the feature no longer pulls in `wasi-tls`, which is not a default and is not compiled into any published binary or image. A plugin that imports `wasi:tls` still needs a build with that feature. Plugin HTTP TLS grants, which is what most plugins actually want, don't depend on it.
+Note: the feature no longer pulls in `wasi-tls`, which is not a default and is not compiled into any published binary or image. A plugin that imports `wasi:tls` still needs a build with that feature. Plugin HTTP TLS grants, which is what most plugins actually want, don't depend on it.
 
 ### Loading plugins on by default means asking first
 
-Turning something on by default changes its threat model. `wash host` loads the `host.plugins` entries from the `.wash` config of whatever directory it runs in — and a cloned repository or a project template can declare a plugin that mounts your home directory, reads your secrets, and reaches any host it likes.
+Of course, turning something on by default changes its threat model. `wash host` loads the `host.plugins` entries from the `.wash` config of whatever directory it runs in — and a cloned repository or a project template can declare a plugin that mounts your home directory, reads your secrets, and reaches any host it likes.
 
 So `wash host` now reads the project config on its own first, lists every component plugin it declares with its source and everything the declaration hands it — `hostPath` volumes, secrets, egress allowlists, `configs` entries, inline config, listening ports — and asks. **The prompt defaults to no.** A non-interactive run refuses unless you pass `--trust-project-plugins` (`WASH_TRUST_PROJECT_PLUGINS`).
 
@@ -67,9 +67,9 @@ service:
       publish: 31900
 ```
 
-`port` is still what the service binds inside the virtual network — nothing about the service changes. `publish` is the real port the host binds, splicing accepted connections into the service's listener. A port declared without `publish` stays internal.
+`port` is still what the service binds inside the virtual network: nothing about the service changes. `publish` is the real port the host binds, splicing accepted connections into the service's listener. A port declared without `publish` stays internal.
 
-This is the one thing in wasmCloud that deliberately leaves the sandbox, so it is wrapped accordingly. Publishing is off unless the host is started with `--publish-ports`, and **a declaration that sets `publish` on a host without it fails its start** rather than running unexposed — a manifest that expects a reachable port never quietly gets an unreachable one. The bind address defaults to loopback rather than `0.0.0.0`, so exposing a port to the network means naming the interface. And on Kubernetes the operator has to grant the port to the workload's namespace through `operator.publishedPortRanges`, which **grants nothing by default**:
+Now, since this is the one thing in wasmCloud that deliberately leaves the sandbox, it needs to be wrapped accordingly. Publishing is off unless the host is started with `--publish-ports`, and **a declaration that sets `publish` on a host without it fails its start** rather than running unexposed — a manifest that expects a reachable port never quietly gets an unreachable one. The bind address defaults to loopback rather than `0.0.0.0`, so exposing a port to the network means naming the interface. And on Kubernetes the operator has to grant the port to the workload's namespace through `operator.publishedPortRanges`, which **grants nothing by default**:
 
 ```yaml
 operator:
