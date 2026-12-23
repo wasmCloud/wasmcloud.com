@@ -1,0 +1,249 @@
+---
+date: '2026-12-09'
+title: 'Rust WebAssembly Connection Pooling with SQLx, the Q4 Roadmap, and WASI 0.3.3 Threads for Python'
+description: 'Rust WebAssembly connection pooling: a wasmCloud service shares one SQLx Postgres pool across components. Plus the Q4 roadmap, k6, and WASI 0.3.3.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - rust webassembly
+  - python webassembly
+  - webassembly kubernetes
+  - webassembly news
+  - wasm components
+  - connection pooling
+  - sqlx
+  - postgres
+  - service component
+  - wasi sockets
+  - k6 benchmarking
+  - wasi 0.3.3
+  - cooperative threads
+  - componentize-py
+  - python sdk
+  - starlingmonkey
+  - jco
+  - openbao
+  - deny-by-default
+chapters:
+  - { seconds: 10, label: "Welcome and a short agenda" }
+  - { seconds: 35, label: "Q4 roadmap review on the project board" }
+  - { seconds: 52, label: "Done: wash and wash-runtime on crates.io" }
+  - { seconds: 79, label: "Done: customizable cache, workload identity, external NATS example" }
+  - { seconds: 147, label: "A service example: one shared SQLx connection pool" }
+  - { seconds: 198, label: "Off-the-shelf SQLx over the loopback network" }
+  - { seconds: 253, label: "Why this shape: one credential, one shared pool" }
+  - { seconds: 329, label: "Frank Schaffa: are pooled credentials rotated?" }
+  - { seconds: 449, label: "Can the infrastructure team lock the pool down?" }
+  - { seconds: 478, label: "Operator-owned plugins and workloadConfig deny" }
+  - { seconds: 622, label: "Takeaway: services hold connections for the workload" }
+  - { seconds: 677, label: "k6 benchmarking and Are we fast yet?" }
+  - { seconds: 766, label: "Micro-benchmarks versus k6 in Kubernetes" }
+  - { seconds: 808, label: "Interface design guidance and the WIT skill" }
+  - { seconds: 862, label: "WASI 0.3.3 and cooperative threads" }
+  - { seconds: 904, label: "CPython, componentize-py, and a wasmCloud Python SDK" }
+  - { seconds: 975, label: "Where to coordinate: Bytecode Alliance Zulip" }
+  - { seconds: 1002, label: "Victor Adossi: StarlingMonkey NG and new JS guest engines" }
+  - { seconds: 1047, label: "Pi and its djs JavaScript engine" }
+  - { seconds: 1125, label: "JCO and per-engine type generation" }
+  - { seconds: 1211, label: "awesome-wasmcloud: AMQP and OpenBao plugins" }
+  - { seconds: 1281, label: "Help wanted: breaking ideas into tickets" }
+  - { seconds: 1352, label: "Wrap-up: an aggressive quarter" }
+image: https://i.ytimg.com/vi/hH2EyG9SbS0/maxresdefault.jpg
+duration: 1391
+showTitle: true
+slug: 2026-12-09-community-meeting
+speakers:
+  - bailey-hayes
+  - frank-schaffa
+  - victor-adossi
+about: wasmCloud
+mentions:
+  - SQLx
+  - Rust
+  - k6
+  - WASIPreview3
+  - Python
+  - componentize-py
+  - StarlingMonkey
+  - JCO
+---
+
+import YouTube from 'react-player/youtube';
+
+{/* Video hero — the whole point of this page */}
+
+<YouTube url="https://www.youtube.com/watch?v=hH2EyG9SbS0" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '1.5rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=hH2EyG9SbS0" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+The December 9, 2026 wasmCloud community call was a review of the Q4 roadmap. Bailey Hayes walked the project board and showed a draft **Rust WebAssembly** example in which a long-lived service holds one SQLx connection pool for a workload's stateless components. The review also covered benchmarking, WASI 0.3.3 and what it unblocks for Python, and Victor Adossi reported on StarlingMonkey NG and the new JavaScript guest engines.
+
+{/* truncate */}
+
+## Key Takeaways
+
+- **Four roadmap items are done.** `wash` and `wash-runtime` publish to crates.io ([#5030](https://github.com/wasmCloud/wasmCloud/issues/5030)), the precompiled-component cache is pluggable ([#5528](https://github.com/wasmCloud/wasmCloud/issues/5528)), workload identity on mutual TLS shipped with secret and credential brokering ([#5653](https://github.com/wasmCloud/wasmCloud/issues/5653)), and an outside contributor added the external NATS example ([#6049](https://github.com/wasmCloud/wasmCloud/pull/6049))
+- **A service can hold a connection pool for the whole workload.** In the draft [`http-sqlx-postgres` example (#5386)](https://github.com/wasmCloud/wasmCloud/pull/5386), two stateless components use off-the-shelf SQLx and connect to `127.0.0.1`. The loopback goes to a long-lived [service](/docs/overview/workloads/services/) that owns the real Postgres sessions
+- **Only the service holds database credentials.** The stateless components' connection strings carry no secret, and both components share one bounded pool
+- **Operators who need control should use a plugin.** With [`workloadConfig: deny`](/docs/kubernetes-operator/host-interface-configuration/#operator-owned-backend-addresses), a workload can't set a plugin's connection settings. The built-in `wasmcloud:postgres` plugin is still the recommended pattern
+- **A representative k6 benchmark in Kubernetes is still open.** The micro-benchmarks on [Are we fast yet?](https://arewefastyet.wasmcloud.com/) grew a lot this quarter, but [#5652](https://github.com/wasmCloud/wasmCloud/issues/5652) needs someone to pick it up
+- **WASI 0.3.3 is the first release that expects cooperative threads.** It is the first step toward `threading` working in CPython on WebAssembly, which a wasmCloud Python SDK ([#5649](https://github.com/wasmCloud/wasmCloud/issues/5649)) will build on
+- **JavaScript guest engines will generate their own types.** Victor Adossi reported from the Bytecode Alliance JS meeting that StarlingMonkey NG is close to general use and that JCO will plug into each engine's type generation
+- **awesome-wasmcloud is growing.** An [OpenBao host component plugin](https://github.com/wasmCloud/awesome-wasmcloud/pull/16) is in review, next to the AMQP plugin shown on the [November 25 call](/community/2026-11-25-community-meeting/)
+
+## Chapters
+
+- [0:10 — Welcome and a short agenda](https://youtu.be/hH2EyG9SbS0?t=10)
+- [0:35 — Q4 roadmap review on the project board](https://youtu.be/hH2EyG9SbS0?t=35)
+- [0:52 — Done: wash and wash-runtime on crates.io](https://youtu.be/hH2EyG9SbS0?t=52)
+- [1:19 — Done: customizable cache, workload identity, external NATS example](https://youtu.be/hH2EyG9SbS0?t=79)
+- [2:27 — A service example: one shared SQLx connection pool](https://youtu.be/hH2EyG9SbS0?t=147)
+- [3:18 — Off-the-shelf SQLx over the loopback network](https://youtu.be/hH2EyG9SbS0?t=198)
+- [4:13 — Why this shape: one credential, one shared pool](https://youtu.be/hH2EyG9SbS0?t=253)
+- [5:29 — Frank Schaffa: are pooled credentials rotated?](https://youtu.be/hH2EyG9SbS0?t=329)
+- [7:29 — Can the infrastructure team lock the pool down?](https://youtu.be/hH2EyG9SbS0?t=449)
+- [7:58 — Operator-owned plugins and workloadConfig deny](https://youtu.be/hH2EyG9SbS0?t=478)
+- [10:22 — Takeaway: services hold connections for the workload](https://youtu.be/hH2EyG9SbS0?t=622)
+- [11:17 — k6 benchmarking and Are we fast yet?](https://youtu.be/hH2EyG9SbS0?t=677)
+- [12:46 — Micro-benchmarks versus k6 in Kubernetes](https://youtu.be/hH2EyG9SbS0?t=766)
+- [13:28 — Interface design guidance and the WIT skill](https://youtu.be/hH2EyG9SbS0?t=808)
+- [14:22 — WASI 0.3.3 and cooperative threads](https://youtu.be/hH2EyG9SbS0?t=862)
+- [15:04 — CPython, componentize-py, and a wasmCloud Python SDK](https://youtu.be/hH2EyG9SbS0?t=904)
+- [16:15 — Where to coordinate: Bytecode Alliance Zulip](https://youtu.be/hH2EyG9SbS0?t=975)
+- [16:42 — Victor Adossi: StarlingMonkey NG and new JS guest engines](https://youtu.be/hH2EyG9SbS0?t=1002)
+- [17:27 — Pi and its djs JavaScript engine](https://youtu.be/hH2EyG9SbS0?t=1047)
+- [18:45 — JCO and per-engine type generation](https://youtu.be/hH2EyG9SbS0?t=1125)
+- [20:11 — awesome-wasmcloud: AMQP and OpenBao plugins](https://youtu.be/hH2EyG9SbS0?t=1211)
+- [21:21 — Help wanted: breaking ideas into tickets](https://youtu.be/hH2EyG9SbS0?t=1281)
+- [22:32 — Wrap-up: an aggressive quarter](https://youtu.be/hH2EyG9SbS0?t=1352)
+
+## Meeting Notes
+
+### The Q4 Roadmap, Three Weeks from the End
+
+Bailey Hayes opened with the [wasmCloud roadmap board](https://github.com/orgs/wasmCloud/projects/7/views/22), which the group set on the [September 30 call](/community/2026-09-30-community-meeting/). Four items were in the Completed column:
+
+| Item | What shipped |
+| --- | --- |
+| [#5030](https://github.com/wasmCloud/wasmCloud/issues/5030) Publishing for `wash-runtime` | `wash` and `wash-runtime` are on crates.io, as of the 2.13 release the week before. Bailey asked for feedback from anyone using the crates. See [verify wasmCloud releases](/docs/verify-releases/) |
+| [#5528](https://github.com/wasmCloud/wasmCloud/issues/5528) Distributed cache for precompiled component artifacts | Victor Adossi's customizable cache, which lets a [custom host](/docs/runtime/building-custom-hosts/) plug in its own distributed cache. Victor walked through it on the [December 2 call](/community/2026-12-02-community-meeting/) |
+| [#5653](https://github.com/wasmCloud/wasmCloud/issues/5653) Workload identity built on mTLS | [Workload identity](/docs/kubernetes-operator/workload-security/#workload-identity), with the scope extended to secret brokering and credential brokering on top of that identity |
+| [#5676](https://github.com/wasmCloud/wasmCloud/issues/5676) An example of using an external NATS | Contributed from outside the core team in [PR #6049](https://github.com/wasmCloud/wasmCloud/pull/6049), which Bailey had just merged |
+
+Five items were still in Ready for Work, and the rest of the call went through them.
+
+### A Service That Holds the Connection Pool
+
+The first open item is [#5053](https://github.com/wasmCloud/wasmCloud/issues/5053), a connection pool example. Bailey had refreshed the draft [PR #5386](https://github.com/wasmCloud/wasmCloud/pull/5386) that morning. It adds an `http-sqlx-postgres` template. Bailey has always wanted this example, because it shows why you would want a [service](/docs/overview/workloads/services/): a long-lived, stateful component that runs next to ephemeral ones.
+
+The workload has three parts:
+
+- A **`users`** component and a **`todos`** component. Each is stateless and each manages its own table. An HTTP request for the users REST API or the to-dos REST API is routed to the matching component.
+- A long-lived **service** that holds the shared pool of pre-authenticated Postgres sessions.
+
+Both stateless components use off-the-shelf [SQLx](https://github.com/launchbadge/sqlx). They think they are talking to a Postgres database, but they are not. Every wasmCloud workload gets a virtual network, and loopback inside it is on by default. The components connect to `127.0.0.1:6432`, and that connection lands on the service. The service is the only part that opens a real connection out of the host with real credentials. For how the virtual network works, see [network access and socket isolation](/docs/wash/developer-guide/network-access-and-socket-isolation/).
+
+Bailey gave two reasons the shape is handy:
+
+1. **Only one component needs the credentials and the egress.** The stateless components don't know which Postgres they talk to. With credential brokering, even the service's credential can move into the host.
+2. **The pool is shared.** If `users` and `todos` each held a pool, each would have its own. Here both draw from one pool, which matches how most teams run: one Postgres server, with each component managing its own tables.
+
+Bailey described the result as something that "acts sort of like a host component, but it's actually tenanted to your workload." The docs describe the same use case under [connection pooling](/docs/overview/workloads/services/#connection-pooling), and [creating services](/docs/wash/developer-guide/create-services/) covers how to write one.
+
+### Who Owns the Pool: Service or Plugin
+
+Frank Schaffa asked whether credentials or certificates in the shared pool are rotated, so that a captured session is not long-lived. Bailey said that logic belongs to SQLx and to the service's own code, not to wasmCloud. In the example, a pooled entry is an open TCP connection to the database, and when one fails the service replaces it. The service is one source file of about a thousand lines. Certificate management is left to whoever writes the service.
+
+Frank's follow-up was whether the pool could be managed by the infrastructure team, so that tenants can't modify it or capture data from it. Bailey said that is a different pattern, and it is the one wasmCloud already recommends:
+
+- The built-in [`wasmcloud:postgres` plugin](/docs/kubernetes-operator/host-interface-configuration/#wasmcloudpostgres) is operator-owned. With [`workloadConfig: deny`](/docs/kubernetes-operator/host-interface-configuration/#operator-owned-backend-addresses), plugin binding configuration can't come from workloads, so a tenant can't change the connection string.
+- The same service code could be built as a [host component plugin](/docs/runtime/creating-host-component-plugins/). With `workloadConfig: deny` set, the individual components could not change any of its settings.
+
+Bailey called the service example "somewhat contrived," because the Postgres plugin is the best practice. It exists for teams that want to use SQLx directly, do client-side pooling per tenant, and manage the whole database as one workload. The [plugin or service](/docs/recipes/plugin-or-service/) guide covers the choice. Bailey's takeaway: a service can hold a connection store for its workload, and crates that depend on sockets, like SQLx, work inside it. The PR is in draft, so changes are easy to make.
+
+### Benchmarks: Are We Fast Yet, and What k6 Still Has to Cover
+
+[#5652](https://github.com/wasmCloud/wasmCloud/issues/5652), expanding the k6 benchmarks, has had no new work. Bailey pointed out how much other benchmarking the project did this quarter, and opened [Are we fast yet?](https://arewefastyet.wasmcloud.com/), the public history of the `wash-runtime` benchmarks. The team can now attach a runner that someone provides, such as an ARM runner in AWS, and run against it, or run against the Hetzner machine that Cosmonic contributed to the project. The spikes on the chart were from Bailey's own branch, a pull request that upgrades to Wasmtime 51 and is still under investigation.
+
+Those charts are micro-benchmarks. Running inside Kubernetes brings interactions that a micro-benchmark does not show, which is why the project uses [k6](https://k6.io/) there. The operator saw a large amount of work this quarter to reach the density numbers shown on earlier calls (see [concurrency and connections](/docs/kubernetes-operator/operator-manual/concurrency-and-connections/)), and there is no k6 benchmark yet that captures it. Bailey called it "a job to be done that would be really helpful to have."
+
+### Interface Design Guidance
+
+[#5651](https://github.com/wasmCloud/wasmCloud/issues/5651), docs for interface design and composition best practices, is also not done. Part of the answer exists as a skill: [`wit-interface-design`](https://github.com/cosmonic-labs/skills/tree/main/wit-interface-design) covers how Bailey designs WIT. It does not cover when to compose, when to split a workload into separate components, or when to use a service with components. For the interfaces wasmCloud ships, see [interfaces](/docs/overview/interfaces/).
+
+### WASI 0.3.3, Cooperative Threads, and Python
+
+Bailey had released [WASI 0.3.3](https://github.com/WebAssembly/WASI/releases/tag/v0.3.3) the day before. It is the first WASI release that expects support for cooperative threads, and it starts a chain of upstream changes:
+
+1. The [WASI SDK](https://github.com/WebAssembly/wasi-sdk) can turn cooperative threads on by default.
+2. CPython can depend on that SDK version and enable them.
+3. Creating a thread in Python then works, which lets more of the test suite pass.
+
+Alex Crichton and Joel Dice have already proven this in [componentize-py](https://github.com/bytecodealliance/componentize-py), with some work in CPython from Brett Cannon, using a WASI SDK that had the feature behind a flag. What remains is getting that work onto `main` and into releases of CPython and componentize-py.
+
+After that, wasmCloud is ready for a Python SDK ([#5649](https://github.com/wasmCloud/wasmCloud/issues/5649)). Bailey expects it to be lightweight, like the [TypeScript one](/docs/wash/developer-guide/language-support/typescript/), which "isn't even really an SDK." The goal is a set of examples that show people and their LLMs the canonical way to do things with the projects they already use, in idiomatic code that compiles to WebAssembly. Anyone who starts on it should coordinate in the SIG Guest Languages channels of the [Bytecode Alliance Zulip](https://bytecodealliance.zulipchat.com/), which has a Python subgroup and a JavaScript subgroup that Victor runs.
+
+### StarlingMonkey NG and the New JavaScript Guest Engines
+
+Victor Adossi reported from that day's JavaScript subgroup meeting. [StarlingMonkey](https://github.com/bytecodealliance/StarlingMonkey) NG, the next generation of the engine, is close to being usable everywhere and is waiting on architectural reviews.
+
+The larger topic was the number of guest toolchains now compiling to WebAssembly, especially for agents. Victor's example was [Pi](https://github.com/earendil-works/pi), an agent harness that has its own JavaScript engine, [djs](https://github.com/earendil-works/djs). Victor described djs as close to QuickJS, and said one of its goals is easy snapshots so that a running program can be moved.
+
+Bailey asked whether JCO is changing to support these engines. Victor said the old arrangement no longer fits. There used to be one ComponentizeJS, and it and [JCO](https://github.com/bytecodealliance/jco) depended on each other. JCO can't generate types for every engine, because each engine chooses its own types and its own conversion rules. The stance from the meeting is that a guest engine should own its type generation, and JCO will plug into it.
+
+### awesome-wasmcloud and the Remaining Board Items
+
+Bailey closed with [awesome-wasmcloud](/docs/examples/#community-projects-awesome-wasmcloud). It has Shreya Deshannavar's AMQP plugin from the [November 25 call](/community/2026-11-25-community-meeting/), and Bailey had opened a [pull request adding an OpenBao plugin](https://github.com/wasmCloud/awesome-wasmcloud/pull/16). The use case is a team that doesn't want the external secrets operator and wants to bring its own store. The plugin is a host component plugin that connects to OpenBao or Vault, and workloads bind to it for their secrets. The docs describe the mechanism under [secrets served by a host plugin](/docs/kubernetes-operator/operator-manual/secrets-and-configuration/#secrets-served-by-a-host-plugin).
+
+Bailey has a list of ideas for more entries and plans to split it into help-wanted tickets, because contributors pick those up. Victor has taken on a good part of the remaining CONTRIBUTING work, and Bailey asked Victor to close it out by pointing CONTRIBUTING.md at what is already set up. Bailey thinks every roadmap item can be finished this quarter except one that looks risky, and added that finishing everything would mean the plan was not aggressive enough.
+
+## WebAssembly News and Updates
+
+In **webassembly news** this week, [WASI 0.3.3](https://github.com/WebAssembly/WASI/releases/tag/v0.3.3) shipped as the first release that expects cooperative threads, which the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), CPython, and [componentize-py](https://github.com/bytecodealliance/componentize-py) can now build on. In the [Bytecode Alliance](https://bytecodealliance.org/), StarlingMonkey NG is waiting on architectural review, and the JavaScript subgroup agreed that each guest engine should generate its own types. That decision follows from how many engines now target the [Component Model](https://component-model.bytecodealliance.org/), with agent harnesses writing their own. For **python webassembly**, the practical news is that threads are close to working in upstream CPython.
+
+## What is wasmCloud?
+
+[wasmCloud](/) is a CNCF project for building applications out of [WebAssembly components](/docs/overview/workloads/components/) and running them across cloud, edge, and [Kubernetes](/docs/kubernetes-operator/) clusters. The [Wasm component model](/docs/overview/workloads/components/) lets you write business logic in Rust, Go, Python, TypeScript, C#, Java, and more. The platform supplies capabilities like HTTP, messaging, key-value storage, blob storage, secrets, and observability through [standard interfaces](/docs/overview/interfaces/) and a pluggable [host plugin](/docs/overview/hosts/plugins/) architecture backed by [Wasmtime](https://wasmtime.dev/). [`wash`](/docs/wash/) is the developer shell for building, running, deploying, and debugging. The [runtime operator](/docs/kubernetes-operator/) brings WebAssembly to Kubernetes, scheduling Wasm workloads the same way you schedule containers, with [WASI Preview 3](/blog/wasi-p3-on-wasmcloud/) support on by default. Every workload starts with no capabilities and gets only what it is granted, which makes wasmCloud a deny-by-default sandbox for untrusted code, AI agents included.
+
+## Topic Deep Dive: Rust WebAssembly Services and Connection Pooling
+
+A stateless component is created for a request and dropped after it. That is what makes components cheap to scale, and it is also why a **Rust WebAssembly** component can't keep a database pool. An in-memory `PgPool` dies with the instance, so every request would pay for a new TCP connection and a new authentication. Managed poolers such as PgBouncer and RDS Proxy exist to fix that problem for serverless code.
+
+wasmCloud's answer inside one workload is the [service](/docs/overview/workloads/services/). The `http-sqlx-postgres` example splits the work in two:
+
+- **Stateless components** run ordinary client-side SQLx against a loopback address. The connection never leaves the host process. It is an in-process byte stream with no TLS and no password, and SQLx speaks normal Postgres protocol over it.
+- **The service** holds a bounded set of upstream sessions, authenticated once with the real credentials. When a client disconnects, the session is reset and returned to the pool.
+
+No code in the components is specific to wasmCloud. A crate written for sockets works because the host implements `wasi:sockets` for the workload's virtual network. The same approach applies to other socket-based clients. Bailey suggested NATS as the next one to try.
+
+The choice between this and a plugin is about who owns the configuration. A service is part of the workload, so the team that ships the workload controls it. A [host plugin](/docs/overview/hosts/plugins/) belongs to the platform, and `workloadConfig: deny` keeps tenants from changing it. Both keep the credential in one place. For connection limits and pool sizing on Kubernetes, see [concurrency and connections](/docs/kubernetes-operator/operator-manual/concurrency-and-connections/). For writing components in Rust, see the [Rust language guide](/docs/wash/developer-guide/language-support/rust/).
+
+## Who Should Watch This
+
+**Rust developers who want a database pool in a Wasm workload** should watch the SQLx example from [2:27](https://youtu.be/hH2EyG9SbS0?t=147). **Platform engineers deciding who owns database configuration** will want Frank's questions and the plugin answer from [5:29](https://youtu.be/hH2EyG9SbS0?t=329) to [10:22](https://youtu.be/hH2EyG9SbS0?t=622). **Python developers following WebAssembly threads** can skip to WASI 0.3.3 at [14:22](https://youtu.be/hH2EyG9SbS0?t=862). **JavaScript toolchain authors** should watch Victor's report at [16:42](https://youtu.be/hH2EyG9SbS0?t=1002).
+
+## Up Next
+
+Bailey planned to finish the `http-sqlx-postgres` example, split the awesome-wasmcloud ideas into help-wanted tickets, and keep iterating on the OpenBao plugin. Victor is closing out the CONTRIBUTING work. The k6 benchmark and the Python SDK spike are open for anyone who wants them. wasmCloud 2.14 was the next release.
+
+**Next call:** [wasmCloud 2.14: Go WebAssembly Components on Two NATS Backends, Replica Spreading, OpenBao Secrets](/community/2026-12-16-community-meeting/)
+
+## Get Involved
+
+wasmCloud is a CNCF project and contributions are welcome. Join the community:
+
+- [GitHub](https://github.com/wasmcloud/wasmcloud) — star the repo and check out open issues
+- [Slack](https://slack.wasmcloud.com/) — join the conversation
+- [Community Meetings](https://wasmcloud.com/community/) — every Wednesday at 1:00 PM ET
+- [wasmCloud Blog](https://wasmcloud.com/blog/) — latest news and releases
+
+## Full Transcript
+
+Read the complete transcript with speaker labels and timestamps:
+
+**[Read the full transcript →](/community/2026-12-09-community-meeting-transcript/)**

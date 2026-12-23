@@ -1,0 +1,386 @@
+---
+date: '2026-12-16'
+title: 'Transcript: wasmCloud 2.14: Go WebAssembly Components on Two NATS Backends, Replica Spreading, OpenBao Secrets'
+description: 'Full transcript of the December 16, 2026 wasmCloud community call: release 2.14.0, replica spreading, a Go component on two NATS servers, OpenBao secrets.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - go webassembly
+  - go wasm
+  - golang wasm
+  - webassembly kubernetes
+  - platform engineering
+  - webassembly news
+  - wasmcloud 2.14
+  - componentize-go
+  - nats
+  - replica spreading
+  - workload deployment
+  - openbao
+  - secret brokering
+  - host component plugins
+  - workload identity
+  - published ports
+  - wasi cli run
+  - wasi sdk
+  - cooperative threads
+  - deny-by-default
+image: https://i.ytimg.com/vi/VC3K3lFVmcE/maxresdefault.jpg
+showTitle: true
+slug: 2026-12-16-community-meeting-transcript
+about: wasmCloud
+mentions:
+  - Go
+  - componentize-go
+  - NATS
+  - runtimeOperator
+  - Kubernetes
+  - OpenBao
+  - workloadIdentity
+  - capabilityBasedSecurity
+---
+
+import YouTube from 'react-player/youtube';
+
+**[← Back to watch page](/community/2026-12-16-community-meeting/)**
+
+<YouTube url="https://www.youtube.com/watch?v=VC3K3lFVmcE" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '2rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=VC3K3lFVmcE" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+{/* truncate */}
+
+## Transcript
+
+**Bailey Hayes** [0:09](https://youtu.be/VC3K3lFVmcE?t=9)
+
+Hello and welcome to wasmCloud's community call for Wednesday, December 16. We've got a pretty full agenda today because we're going to go through some of the updates that we got from release 2.14.0 that went out last night. Came in a little hot on that one, but that's okay. Got a lot of good stuff in there. Let me share my screen really quick. I'll just run through the agenda, and then the first person to do more talking bits is going to be Jeremy. So, Jeremy, I can tell you're co-host, so you're all set.
+
+**Bailey Hayes** [0:56](https://youtu.be/VC3K3lFVmcE?t=56)
+
+Okay, so give you a little release overview. One thing that was really fun about this release is we actually had the most new contributors I think we've ever had in one release, and that's just in a two-week window, right? Within two weeks, we had all of these awesome folks, and their contributions were actually pretty significant.
+
+<img src="/img/community/2026-12-16/image001.webp" alt="Meeting agenda on wasmcloud.com with the Welcome, new contributors list: BahaaMattar, Goldloli, ptsgr, Zane-XY, and NKS01X with their pull requests" />
+
+This one was pretty technical, and it also sent me down a path of other types of hardening that I could do for Postgres, so this was a really good prompt to improve that there. This person put in actually two different PRs. Both were long-standing issues that we've always wanted to have fixed, and just went in and knocked them out. Really appreciated getting OTel to actually not pass around strings, but actual types, which was really nice, and a bug fix for flushing.
+
+This person must have been trying out the new workload identity stuff, which is super exciting. Found a bug when they were actually trying to integrate it in, and that's really nice that I think they were able to get to success with all that. Although I do see that they've got another PR that's in a different area that's up for review. So we'll be getting to that soon. Super appreciate the bug fixes, and then same thing. I really think this PR also came from real usage and beating on things, and then finding some things that could improve.
+
+So thank you, all of our new contributors, and welcome, and hopefully the @s here will also get them to know that they could come to the community call and hang out with us. And we also, you know, sometimes stop the recording and show off crazy cool demos, like we're definitely going to do next week to get people to want to come in. We meet every Wednesday.
+
+**Bailey Hayes** [3:03](https://youtu.be/VC3K3lFVmcE?t=183)
+
+So, on our agenda here, Jeremy's going to talk about a new feature that he added. Also, some new examples that he's built with Go. And after that, I'll run through a couple of things, new features that we had added to the release. And then, as always, we'll have open discussion and Q&A. So, Jeremy, pass to you.
+
+**Jeremy Fleitz** [3:23](https://youtu.be/VC3K3lFVmcE?t=203)
+
+All right, thank you. Okay, I guess first to start off, there is now a new change to the actual operator that's used for deploying workload deployments. As everyone knows, we do have workload deployments, but we also have workload daemon set support as well. A daemon set allows for each workload to be scheduled on every single host inside your host group. Now that's great and everything, but if you want to only have a certain number of replicas for your workload, to control how much resources you're allocating for a certain workload, workload deployment makes the most sense.
+
+However, workload deployments before this change, the operator would just basically say "find free host," and it was the first host that would just reply and say, "Hey, I got space. I'll do this." So when you have one host, sure, it's going to go to your one host. But if you're trying to do a resiliency play and have it so your workload is deployed across multiple hosts, so that way, if you do patching on your host pod, or maybe you did some host plugin configuration changes on your host pod, you don't want to have all your workloads go down at once.
+
+<img src="/img/community/2026-12-16/image002.webp" alt="A WorkloadDeployment open in kubectl edit, showing the replicas field, a RollingUpdate deploy policy, and a component with host interfaces" />
+
+**Jeremy Fleitz** [5:08](https://youtu.be/VC3K3lFVmcE?t=308)
+
+So the change for that was put in this past release for 2.14. Instead of it saying "find free host," it actually goes through now and looks at the replica set. It still sees the number of replicas, but then it looks at your workload deployment name, and it goes through the hosts, and it finds which host has the least number of that replica on it to schedule to, that is available. So that means it's going to, best fit, always deploy to another host that it never has been on.
+
+So it does give you a lot more resiliency, but also it does default to random at the very end. So say you have 10 hosts inside your host group, you only have it deployed once, and I scale it up to three. It's not guaranteed it's going to go to the next free one. It might skip a couple, or if there's even a tie, it's going to choose a random one of the ones that's the minimum.
+
+The nice thing is no change whatsoever to the CRDs on that account. No change whatsoever for anything that you've already deployed. It's just once you update to 2.14, you get this feature. So the other thing that I was working on also, this actually wasn't really for 2.14. This is more... oh, sorry, Frank. You have a question?
+
+**Frank Schaffa** [6:13](https://youtu.be/VC3K3lFVmcE?t=373)
+
+Yes, I need to unmute myself. So I'm just wondering whether the syntax or the idea of affinity and anti-affinity would work for this, and if that's the case, why not just make something which is highly known within Kubernetes?
+
+**Jeremy Fleitz** [6:35](https://youtu.be/VC3K3lFVmcE?t=395)
+
+That is a great question. So this first go-around with this, this was an ask by a customer to have it so it does have more resiliency to all the hosts inside the host group. I wanted to keep the number of changes as small as possible, so that way there's less impact on the operator. Definitely way more places for improvement, though, for doing affinity groups or taints and tolerations and things like that. But that's also why we even have host groups available, and you can even set the selector on your workload deployment of what kind of host group you want to go to.
+
+**Bailey Hayes** [7:13](https://youtu.be/VC3K3lFVmcE?t=433)
+
+I would also say the first implementation of this wasn't quite one-to-one with Kubernetes, but this one actually is almost direct to how Kubernetes spread works, and the fields between deployment and workload deployment are basically the same.
+
+**Jeremy Fleitz** [7:33](https://youtu.be/VC3K3lFVmcE?t=453)
+
+Yeah, good call.
+
+**Frank Schaffa** [7:37](https://youtu.be/VC3K3lFVmcE?t=457)
+
+Thanks.
+
+**Jeremy Fleitz** [7:40](https://youtu.be/VC3K3lFVmcE?t=460)
+
+Okay. All right. So then, the other thing I was working on also, and this was a feature that was added to, I think it was around 2.9, where we introduced implements. This was an example that was asked for, to show a workload deployment that can use two different NATS servers that it writes to from the same workload.
+
+Now the cool thing is, I'll drop a link to this. Eric actually got this updated into our... well, I guess I'll drop a link to it later, because I'm not sure where my chat went to. But if you go to the wasmCloud docs and look for implements, there's actually a section called "Connect One Component to Multiple Backends," and it walks through it, really around the idea of inside your world WIT, you can define basically an implements alias to the backend and give it a name. So this one right here, this NATS core, is called hub, and another one called leaf. Now this is basically a Rust example, but there's also a Go one right here.
+
+<img src="/img/community/2026-12-16/image003.webp" alt="The wasmCloud docs recipe Connect One Component to Multiple Backends, showing Rust guest code where hub::publish and leaf::publish reach two different servers" />
+
+**Jeremy Fleitz** [8:46](https://youtu.be/VC3K3lFVmcE?t=526)
+
+But what I wanted to do is also put it inside the wasmCloud Go repo as a working example as well. So in here, if I just go to the top, I'm just going to go through the README. You'll notice it's the exact same kind of setup as what's documented, except I called it east and west, and it just has two different buckets: one on the east NATS server, one on the west NATS server. Called the same thing, but on the backend, it does use WASI P3 HTTP async, and it does read credentials for each bucket separately, and the credentials are also kept on the host side.
+
+**Jeremy Fleitz** [9:27](https://youtu.be/VC3K3lFVmcE?t=567)
+
+So just like in the example from the host configuration on the host group, I say that I want to use wasmCloud NATS, but then in bindings I have an east binding and a west binding, and then the configuration for each server is right here. And then I'm saying here's the bucket that's allowed to be used, called demo-kv, and then each one has its own individual secret called east and west.
+
+<img src="/img/community/2026-12-16/image004.webp" alt="The example README section The operator's half: the host group, with Helm values for the wasmcloud-nats plugin that give the east and west bindings their own servers, bucket-allow, and secretFrom" />
+
+**Jeremy Fleitz** [9:54](https://youtu.be/VC3K3lFVmcE?t=594)
+
+Now, if I go back to the source over here, here's my WIT, and you'll see right here, there's east and west for the alias, and then you can use wash build. And wash build will basically read the whole thing. It uses componentize-go.
+
+<img src="/img/community/2026-12-16/image005.webp" alt="The example's world.wit, importing wasmcloud:nats/kv twice under the labels east and west" />
+
+Inside the README, I do have it documented as far as which versions are all used, because I feel like our area is still changing a lot, and it really depends on which version you're using. So this is using the latest componentize-go 0.5.4, and then wasmCloud Go 0.3.0. Bytecode Alliance has the latest with WASI and the package that's separate out there.
+
+<img src="/img/community/2026-12-16/image006.webp" alt="README version table listing Go, componentize-go v0.5.4, the bundled wit-bindgen Go generator, the patched Go toolchain, the wasmCloud Go SDK v0.3.0, and the Bytecode Alliance wasi and pkg modules" />
+
+**Jeremy Fleitz** [10:52](https://youtu.be/VC3K3lFVmcE?t=652)
+
+But once you do wash build, that's what's going to take the WIT. It's going to build your bindings in Go. So if we go under imports right here, this is what it generates. Yeah, right there: "by wit-bindgen, do not edit." And there's actually an east and a west. So then if I go to what's called stores.go, you'll notice that it has two imports called east and west, and then each bucket is configured separately.
+
+And then finally, in the main, this is actually where the HTTP handler is. That basically just takes an input on the URL to say, do I want the east bucket or the west bucket, and what do I want to do? And then, depending on that, it calls the backend on which side.
+
+**Jeremy Fleitz** [11:28](https://youtu.be/VC3K3lFVmcE?t=688)
+
+So, if I go back to my console here, I can just bring up some curl statements here, just to show that this does work. I did publish stuff to the west server and the east server, and then being able to call one backend, I can get a list of both the east and the west keys. And if there's no questions, I guess I'll hand it back to you, Bailey.
+
+<img src="/img/community/2026-12-16/image007.webp" alt="Terminal showing curl commands: a PUT through the west binding, then a GET that returns the greeting key from both the east and the west server" />
+
+**Bailey Hayes** [11:58](https://youtu.be/VC3K3lFVmcE?t=718)
+
+Any questions on that, folks? I guess one thing I want to... yeah. Yes, thank you.
+
+**Frank Schaffa** [12:06](https://youtu.be/VC3K3lFVmcE?t=726)
+
+So one thing I'm wondering. I can see that, okay, so there are two backends, and for demo purposes it would be great if it were not just NATS east-west, but it was also something different as a connectivity mesh. So I'm just wondering, Jeremy, if you're looking in terms of providing two different, let's say, network infrastructures.
+
+**Jeremy Fleitz** [12:39](https://youtu.be/VC3K3lFVmcE?t=759)
+
+Yeah, no, I will say that I have plenty of, I feel like, examples everywhere. I definitely need to put these probably either in Go examples or maybe even in the awesome-wasmcloud side as examples too. But we definitely have examples also of even using the Postgres plugin to go to different backends. But you're right, just doing a simple NATS one here is not really the most exciting thing.
+
+**Bailey Hayes** [13:04](https://youtu.be/VC3K3lFVmcE?t=784)
+
+The one that we have in wasmCloud/wasmCloud, it's not Go, it's Rust. It does Redis and, I want to say, yeah, NATS KV. So two different key-value backends, basically, and that actually is one of the most common ones that I'm asked for. This one in particular is actually very directly a real use case, so we wanted to get this one in. A lot of people are going to have east-west type zone topologies, so that's what that one's meant to reference. And like you say, it's really cool to show using the exact same WIT definition, two totally different protocols. And so what we have from Rust has that.
+
+I think one action item for us is to also make sure that whatever we show off in wasmCloud/wasmCloud, we also have good references in TypeScript and Go, and then eventually in Python in our Python SDK, just to make it easy on everybody. Is there a different one that you're thinking of, Frank, that would be super cool, other than the ones that we named? We named using multiple Postgres backends, multiple NATS, and doing a mixture for key-value for Redis and NATS KV.
+
+**Frank Schaffa** [14:32](https://youtu.be/VC3K3lFVmcE?t=872)
+
+Yeah. I mean, this is more a general positioning, looking from the point of view of security. How can we really control what goes on? Especially with everything that we see in terms of all the security issues all over the place, to show that this is born with a lot of capabilities that allow you to really manage, at a very fine grain, everything that you're communicating with, either egress or ingress.
+
+**Jeremy Fleitz** [15:21](https://youtu.be/VC3K3lFVmcE?t=921)
+
+I will say, definitely, just because of all the stuff that Bailey has gotten in lately, just around security for TLS and identity and all that, I think it definitely makes the most sense to have a multiple-component type example with all that as well. That's a pretty good ask, for sure.
+
+**Bailey Hayes** [15:43](https://youtu.be/VC3K3lFVmcE?t=943)
+
+Yeah. Now I feel like I have to show off my OpenBao thing, because that is what it's for. But just staying on this one for a minute. I think there's a couple different personas of operators of wasmCloud, and I think the operator persona that you're speaking to, Frank, is our biggest sweet spot, because a lot of other platforms can't do what we do. In terms of fine-grained capabilities, that is our superpower. So we really should be communicating that in all of our materials as hard as we can.
+
+So I'm saying it slightly differently, so that it shows up in our notes and it gets indexed, what I think he just said, which is: as a platform operator, I want to control what the capabilities are and what their egress points are too. Right? I don't want a workload to come in and say, "Today I talk to this other database, and I know how to rotate the cert. Don't worry, it's going to be fine, guys." Whereas instead, the platform engineering team wants to control who connects to what, where, when, and why, and control that rollout. And with wasmCloud, you're able to say, okay, this is the backend for this tenant. This is the backend for the other tenant. And as I'm rolling out an upgrade to this new platform service, I'm going to upgrade them, you know, not all at once. And I'm going to control when they reference these other capabilities, and it's not their job to have to manage that.
+
+**Bailey Hayes** [17:33](https://youtu.be/VC3K3lFVmcE?t=1053)
+
+And so the way that that is enabled in wasmCloud is that we have workload config deny by default, which means workloads themselves can't configure their own plugins and the configuration that goes on those plugins. So in that scenario, workload tenants, who are the ones that are probably allowed to kubectl apply to their tenant namespace and introduce new workload deployments that show up, that configuration isn't going to get mapped on top of the plugin. And that binding configuration is like, what's the connection URL, that kind of thing. And so that can be controlled by the host operator.
+
+**Bailey Hayes** [18:18](https://youtu.be/VC3K3lFVmcE?t=1098)
+
+What's really fun is that we have other personas, other operators that actually say, "Oh no, I totally trust my tenants," and so they're going to say workload config allow. They're going to say, actually, these workloads are going to define what secrets they're allowed to reference, and it's up to the host to safely broker them for me. And so here's a demo of that. I wish I'd planned on giving this, but since Aditya prompted me earlier, and now I'm realizing it's super relevant to the conversation, let's talk about this.
+
+**Bailey Hayes** [18:49](https://youtu.be/VC3K3lFVmcE?t=1129)
+
+So this is an OpenBao demo. Over the past couple of releases, including the last one, we've enhanced the way that you can have a host component plugin actually be the thing that serves your wasmCloud secrets. And a popular use case is: I don't want to use Kubernetes secrets. I want to use something else. It could be a service that I provide. I could be running my own home lab, and I'm doing Docker Compose of wasmCloud, and I'm running OpenBao, and I'm running these next to each other. And so what this adds is a host component plugin that connects to OpenBao. It uses the wasmCloud host TLS configuration to have an HTTPS request to OpenBao, so that request to OpenBao is actually secured.
+
+**Bailey Hayes** [19:56](https://youtu.be/VC3K3lFVmcE?t=1196)
+
+Actually, instead of talking over that, I should probably talk over the README. This one. Let's look at him. So a little workflow is that my workload says, "Hey, give me a secret." So it calls on the wasmCloud secrets API, asks for a secret. Inside our host, we have basically a built-in capability that says, "I know how to broker secrets safely between host component plugins and their workloads. I can see that this workload is actually bound to the OpenBao host component for getting its secrets." So it has a plugin secret from inside it, and so I know that I should go to the OpenBao host component plugin to resolve that, and I can actually safely know, based on who owns this, what I'm supposed to go and fetch from OpenBao. And I can do that securely over HTTPS.
+
+<img src="/img/community/2026-12-16/image008.webp" alt="README for the OpenBao secret source, a Rust host component plugin that reads OpenBao or HashiCorp Vault KV v2 secrets for the wasmCloud host's secrets broker, with a flow from the plugin to the host secrets broker to the caller workload" />
+
+And I think I just ran this successfully over here. Yay! Thank goodness. Ignore this. This over here: I basically am running the OpenBao example. I have a verification that just runs it and points it at my latest release from the wasmCloud release, and runs through the demo. And basically, this thing is doing a couple checks, so it's verifying that it's able to go and get that secret, basically.
+
+**Bailey Hayes** [21:27](https://youtu.be/VC3K3lFVmcE?t=1287)
+
+But where this is interesting for end users is how you configure this. So, like I said before, you have a plugin secret from that basically says, "Hey, I want you to go get my database password. I want that to be read in and be called API key." So that's actually what gets plumbed through. So you're able to change the name if you need to, and I have a little bit of information in here to explain when you would want one configuration or the other.
+
+<img src="/img/community/2026-12-16/image009.webp" alt="README showing a pluginSecretFrom block that reads the db-password key and exposes it as api-key, above a table comparing entry-level grants with workload references" />
+
+And in this one, it's especially helpful because I expect your workload tenants to actually be the ones that are also creating the secrets over in your OpenBao or your Vault or your Consul or what have you. You as the workload tenant are adding your secrets, and then in your deployment you're going to say, "I want these new keys for me." And so this configuration is set up so that workloads can just constantly be updating these things, and the host never rolls. The host component plugin is able to, at bind time, go and resolve that request if it were made to it.
+
+**Bailey Hayes** [22:37](https://youtu.be/VC3K3lFVmcE?t=1357)
+
+And going through all the pros and cons, because there's different approaches, right? Like we talked about, you may want to be the operator that fully owns everything, and every secret must come through the external secrets operator because that's the only correct way to get my secrets. But you may be somebody that's running wasmCloud as a multi-tenanted host that has many different secret connections, and so this is the use case for you. I'm going to keep iterating on this one, I think, a little bit more. But I think in terms of the host component plugin itself, it's good to go. Where I need iteration is probably on the examples, explainers, that kind of thing. Frank?
+
+**Frank Schaffa** [23:22](https://youtu.be/VC3K3lFVmcE?t=1402)
+
+Yes. So, as a follow-up, are we also handling all the post-quantum encryption?
+
+**Bailey Hayes** [23:32](https://youtu.be/VC3K3lFVmcE?t=1412)
+
+Well, yes. In a way. In a way, in that the types of encryption that we use today are already in the recommended set, and luckily, it's sort of outside of us, in that we will support whatever standard is the next set of NIST recommendations. We don't do the, what is it, 256 encryption anywhere, basically, today. I'm assuming you're talking about where people are like, "Was this broken, yes or no?" stuff. And right now we think the 256-style encryption was, or maybe don't quote me on that, because nobody's come out and said it. And I quickly went and looked, and I saw we weren't relying on that. And so, in general...
+
+**Frank Schaffa** [24:29](https://youtu.be/VC3K3lFVmcE?t=1469)
+
+So RSA or whatever the current encryption methodology is used. I mean, showing the capabilities that this is supporting doesn't matter, but it should support post-quantum easily. I guess it's a great plus.
+
+**Bailey Hayes** [24:52](https://youtu.be/VC3K3lFVmcE?t=1492)
+
+Yeah. Okay. I mean, it should be easy for us to put together that blog post, because basically, yeah, we're using HMAC or whatever you've configured it for. And you could configure it for the insecure thing too, but that's not our default. Insecure is not even fair. That's not fair. You could configure it for something that's not post-quantum. We're also not even sure that it required quantum, just a lot of compute, I guess, is the other fun thing with that one. That's a good call. It's in the zeitgeist now.
+
+**Frank Schaffa** [25:33](https://youtu.be/VC3K3lFVmcE?t=1533)
+
+I'm just bringing this up because, especially from now on, people are going to be very careful in terms of getting ready for as secure as you can get, and post-quantum is a direction for all cipher stuff.
+
+**Bailey Hayes** [25:56](https://youtu.be/VC3K3lFVmcE?t=1556)
+
+Well, let me practice this on you. So the reason why this will be the best way for platform operators to consume this, and handle a world where maybe different types of encryption, maybe different types of techniques, are going to continuously get broken, right? We kind of have to assume that this is all going to change very quickly. The best way to solve this problem is not to put it on the individual developers who are shipping their application code. It's actually not in there at all, which is where this layer is. It's not even in the secret layer. The name of the game there is to pass by reference and not in memory. Zeroize your memory if you have it in memory. So have a safe way to broker secrets and make sure they're strictly typed all the way through.
+
+But the real secret sauce here is that I'm just making a WASI HTTP request. Even this host component isn't doing encryption or anything like that. Even that layer isn't there. So if you wanted to change whatever protocol you were using over the wire, you can change that as a platform operator very quickly without having to do a rollout of your capabilities and of your tenant workloads.
+
+**Frank Schaffa** [27:11](https://youtu.be/VC3K3lFVmcE?t=1631)
+
+Yeah, perfect. I mean, it almost boils down to service mesh, where you're just responsible for your function. Anything else in terms of how you're calling, what you're calling, and so forth, it's more of a platform responsibility.
+
+**Bailey Hayes** [27:35](https://youtu.be/VC3K3lFVmcE?t=1655)
+
+Exactly, that's it. Okay. Well, any other questions or comments on this side of things? I can jump back, go through our agenda here.
+
+**Bailey Hayes** [27:55](https://youtu.be/VC3K3lFVmcE?t=1675)
+
+The main things I wanted to make sure I gave a shout-out on the call. First thing is that host component plugins are now enabled by default. So we got there, guys. And how we got there? Oh, we revived some of my PRs from back in August to enable a couple different features that we wanted to have for host component plugins, and I wanted all those to land just to be sure I wasn't going to break the API once people start creating their host component plugins. Well, I'm realizing I'm not looking at the chat. Oh, okay, yeah.
+
+Then part of that, I think I can actually demo this. I was playing around with this. I was really, really on the fence for this one. Okay, so I don't actually have anything running here right now, but what I wanted to show is that now that host components are enabled by default, they can do things that maybe you didn't expect.
+
+**Bailey Hayes** [28:56](https://youtu.be/VC3K3lFVmcE?t=1736)
+
+So you download somebody's repo, is the scenario here. For whatever reason, Aditya has set me up, and I download his repo that has his own plugin inside it, and it is going to go off and it's going to read and mount my whole users folder, right? And maybe because this is a hidden file, I didn't look at it, right? And I know that when I opened this, I didn't have other files, but assume that it looks like a valid, normal project, and I just want to try it out. And so the way that I just want to try it out, maybe I run wash dev or I run wash host.
+
+One thing that we've added to this is that we're like, "Hey, I don't know if you know this, it's loading a project's plugins, and it's going to load all the things. So hey, is that what you want?" And it defaults to no here, so I have to actually say yes. So I hit yes. Ignore this NATS error, because I'm not running NATS or anything right now. I ran wash host instead of wash dev. But at least we have one little check there. And to get around the check, you just say that you trust plugins.
+
+So that's one thing. I was pretty on the fence about that, and I think there are other things that we can add. We could even make it prompt you for every single thing. Like, this one says it's loading the volume path for /Users. Are you sure you want that? Right. We can put it in a certain way that even if it's agentic-driven, maybe the agentic checker that's like, "Do you really want to allow these commands?" will catch it and bail out. So at least we have the first piece of that, and yeah, welcome feedback on that.
+
+**Bailey Hayes** [30:46](https://youtu.be/VC3K3lFVmcE?t=1846)
+
+Next thing, I actually showed this. That was my OpenBao demo: workloads now themselves can say, "I want a plugin to load my secrets, and I want this secret to be loaded by my plugin." And so my workload is the only thing that does a rollout when it wants a new type of secret, and nothing else in the host system.
+
+**Bailey Hayes** [31:25](https://youtu.be/VC3K3lFVmcE?t=1885)
+
+We also now have, and this is kind of part of it, my OpenBao example didn't step into this, because I was making a request over WASI HTTP, which by default is probably what you should be doing. But if you really wanted to, you could also do this over a socket and be able to do TLS egress as well. This would be useful if, for example, I wanted to use NATS as my secret store. I would need this. So that's landed.
+
+**Bailey Hayes** [31:50](https://youtu.be/VC3K3lFVmcE?t=1910)
+
+And then part of all of this stuff is the other direction. So we talked about egress for plugins. Well, we can also now do inbound identity and federation, and this is just continuing the workload identity and credential brokering side of the world. Basically, I found that I needed a more fine-grained way of doing CA rotation, which I had called out hadn't been totally done yet, and I wanted it all the way in wasmCloud for my use case.
+
+**Bailey Hayes** [32:24](https://youtu.be/VC3K3lFVmcE?t=1944)
+
+Then something else that's kind of cool. Let's talk about this one. We had before, I don't know if y'all can see this, we had the host having an internal name, so it was host.wasmcloud.internal. But something that I've been asked to deliver, and making sure that I got this in for host component plugins, but then I was like, you know what? We can also do this for services as well. So let's go ahead and bring that along. It's the ability to have ports be published by long-running services or host component plugins.
+
+<img src="/img/community/2026-12-16/image010.webp" alt="Merged pull request 5440, feat(wash-runtime): reserved internal DNS zone and host-published ports, describing how a workload reaches its own service and how the host publishes declared TCP ports" />
+
+The use case for this would be: I want to serve something for a really long time, and I don't want it to be part of the host's regular HTTP. This might be an admin port, and I might add an admin API for my host component plugin. Even more specifically, on top of that would be: I want to have a health check endpoint for all my workloads that are running on my host. This is my secret admin port. Other people are going to come in and make a request on it. It does mean that you do have to handle authentication for that layer if you're not doing it as part of our things. But you can. Your host component plugin could bind to the workload API, and that would give you secret brokering and credential brokering from the host, which is probably the only right way to do that.
+
+And another use case that this enables is: I actually want to run something like a database on my host, and I want to expose a TCP port for other people to connect to it there. And so this allows you to do that, and so that also shipped.
+
+**Bailey Hayes** [34:26](https://youtu.be/VC3K3lFVmcE?t=2066)
+
+Let's see. Oh yeah, another thing that I always wanted to enable, but it's a little bit tricky with the way that we do our WASI bindings. I wanted to make it possible for workload components and host component plugins and services to be able to trigger workload components just over `wasi:cli/run`. And you can also do like what Jeremy showed earlier. Right in front of this, you could say, this is my app handler, and this is my backend handler, something like that. So you could have multiple components in the same workload, each with their own `wasi:cli/run` endpoints.
+
+This is handy if, for example, you didn't want to introduce a new WIT definition for what your triggers are, and you just wanted to have a `wasi:cli/run` style trigger, aka handler, aka kind of like a serverless function for your thing. Now you can do that as well. So basic use cases for this, there's a million and one, but I think the simplest thing to say is that a lot of people, when they just trivially compile something and they compile something with the main function, their only export is `wasi:cli/run`. So how do I trigger that without making any other changes? Well, you can now, and you can also have multiple of them in the same workload with the implements API.
+
+**Bailey Hayes** [35:45](https://youtu.be/VC3K3lFVmcE?t=2145)
+
+And that is all released. Everything we went through. So all of that is now in wasmCloud 2.14. We'll have a release blog for that up shortly. There's a whole suite of other changes that landed with it, tons of different bug fixes, a couple different performance improvements, but that was the community call TL;DR. Any questions or comments or other things we want to talk about? Oh, I see two hands. Aditya?
+
+**Aditya Salunkhe** [36:23](https://youtu.be/VC3K3lFVmcE?t=2183)
+
+Yeah, it's about the `wasi:cli/run` for workload components. From what I get, there's now three components that can invoke this `wasi:cli/run`. First is a workload component, a service component, and also a host component plugin. So these components exporting the `wasi:cli/run`, they're mutually exclusive, right? So they wouldn't conflict if they're used together. And there's also another question: whether the host component plugin's export is not included in the workload's definition of the end WIT that's formed.
+
+**Bailey Hayes** [37:08](https://youtu.be/VC3K3lFVmcE?t=2228)
+
+Yeah, let me draw a diagram. Excalidraw. Let me share my screen. Okay, so first thing, let's just do a couple boxes. Host. Component plugin. Service. Workload component A and component B.
+
+So, when we reconcile a workload, we reconcile them to be kind of like a whole thing, where this whole thing needs to basically resolve, which is kind of like saying this whole thing needs to be composable, and if it can't, we error at deploy time. So the scenario we're talking about here is: if this one has a `wasi:cli/run` and this one has a `wasi:cli/run`, what happens? This doesn't reconcile. Basically, you only get one. But what you can do is say... and now it does. So that's the first thing. And the reason you would do it like that is if you wanted it to do this, or if you wanted it to do this. Oh boy, here we go.
+
+<img src="/img/community/2026-12-16/image011.webp" alt="Whiteboard sketch of a host, a component plugin, and a dashed workload boundary containing a service and workload components cA and cB, with wasi:cli/run labels and a foo: wasi:cli/run alias" />
+
+**Aditya Salunkhe** [39:05](https://youtu.be/VC3K3lFVmcE?t=2345)
+
+Is that the implements thing?
+
+**Bailey Hayes** [39:07](https://youtu.be/VC3K3lFVmcE?t=2347)
+
+Yes, it is. It's not a great name. In wasmCloud, I ended up calling it name alias, which I think makes more sense. Maybe I should just say that from here on out. Implements is the Component Model feature.
+
+**Aditya Salunkhe** [39:20](https://youtu.be/VC3K3lFVmcE?t=2360)
+
+Yep, aliasing. Okay, nice. Yeah, I get it.
+
+**Bailey Hayes** [39:28](https://youtu.be/VC3K3lFVmcE?t=2368)
+
+And I should also mention this also has one, but it's outside of what has to resolve, so it's not an issue. Frank?
+
+**Frank Schaffa** [39:40](https://youtu.be/VC3K3lFVmcE?t=2380)
+
+So one thing I'm wondering is, going back to Kubernetes, there's something that when you call an API, there's a "can-i," and I'm wondering if there's something similar here. So then you can scope who can do what in terms of calling those specific services or workloads.
+
+**Bailey Hayes** [40:04](https://youtu.be/VC3K3lFVmcE?t=2404)
+
+I'm not sure on that one. I think you could create... I think one thing that would be interesting is if somebody basically made a can-i host component plugin that then surfaced basically an HTTP API for that. So it's a WASI HTTP handler with can-i, and then it would basically give you that RESTful response for all workloads that use it. That's something that you could build.
+
+**Bailey Hayes** [40:47](https://youtu.be/VC3K3lFVmcE?t=2447)
+
+The can-i of WebAssembly is very much: does it compose? So "can I `wac` it together" is the simple answer. And when I say wac, I should write that out. WAC. `wac` all the .wasms. If they can compose, then the can-i is yes, and then the instantiate is over here.
+
+**Bailey Hayes** [41:15](https://youtu.be/VC3K3lFVmcE?t=2475)
+
+One big idea I've always wanted to do, and I've started working on this on the Cosmonic side of the house, of having validating admission controllers. But I really want to have a controller that basically takes this and then reconciles the world, aka the WIT that this targets. So if you looked at this and I basically said `wac` this as a wasm, right? Out would come a WIT definition that says, "I need these imports, and I have these exports." And right now, we do this effectively at runtime inside our host. And we do basically host magic for allowing this workload and this workload to have different lifetimes, largely because we want these two to be effectively ephemeral and serverless, so they handle a thing and then they scale to zero.
+
+<img src="/img/community/2026-12-16/image012.webp" alt="Whiteboard sketch extended with a wac .wasm label under the workload boundary, an arrow to world wit, and a separate cani component plugin labeled wasi:http with cani, REST all workloads" />
+
+**Bailey Hayes** [42:08](https://youtu.be/VC3K3lFVmcE?t=2528)
+
+Once I get a feature called, let me write that one out: runtime instantiation, of the Component Model. So if I have runtime instantiation where this can control the lifetimes of these, so I can basically say this one triggers into this, and then it will say, "I no longer need it." Drop the child handle, and its store gets cleaned up. Then I'd be golden. I wouldn't need any host magic for this. But right now, this doesn't exist, so I have to handle the lifetimes inside the wasmCloud host directly.
+
+But regardless, I'm still having to do this resolution. So if this was actually on the custom resource definition, my resolved WIT, basically, for the full workload, I wouldn't have to do that inside the host. I can do that ahead of time and use that as part of scheduling decisions. Well, I hope that made sense.
+
+**Frank Schaffa** [43:13](https://youtu.be/VC3K3lFVmcE?t=2593)
+
+Yeah, absolutely.
+
+**Bailey Hayes** [43:15](https://youtu.be/VC3K3lFVmcE?t=2595)
+
+Okay, cool. Well, I think that was mainly our agenda. Oh, one other thing I wanted to give a shout-out for. Alex and I were able to get the WASI SDK release out. So now WASI SDK 35 is released. Who depends on this? Folks like Rust depend on this. So a lot of upstream language toolchains will depend on this release, and it will have cooperative threading enabled. It also has several improvements for exception handling. So I expect that to just work, TM, for you if you pull this SDK, and if it doesn't, please file issues.
+
+<img src="/img/community/2026-12-16/image013.webp" alt="GitHub release page for wasi-sdk-35 with its What's Changed list, including enabling coop threads in wasi-libc and exception support for shared libraries" />
+
+There are a few other fixes that I have on main now that aren't in this release, and if they impact you, let me know. But right now we're not planning on doing another rev on top of it. The main thing is that I've made it so that this works a lot easier with the link-time optimization flag turned on while you're doing exception handling at the same time, making that work all the way through.
+
+<img src="/img/community/2026-12-16/image014.webp" alt="Merged wasi-sdk pull request 678, Make shared libraries visible to -flto dynamic links, describing how Wasm exception handling options are passed to the linker with LTO" />
+
+**Bailey Hayes** [44:48](https://youtu.be/VC3K3lFVmcE?t=2688)
+
+And I also upstreamed the full, real fix for this all the way up to LLVM this morning. I haven't gotten a code review on that, so I shouldn't say upstreamed it. I created an upstream PR, and I'm waiting for code review for that. But what that'll do is flip on the exception handling standard as the default rather than the legacy one. It's at phase five, so I think it really just needed somebody who's impacted by it, aka WASI, to go through and push for it to be the standard default in LLVM.
+
+So, anyways, there's a couple different interactions that you can run into depending on which flags you pass through, but it's also pretty easy to avoid those kinds of sharp edges and get something that depends on threads and have it just compile without having to do a lot of work. So it's going to be really exciting to see that roll out.
+
+**Bailey Hayes** [45:45](https://youtu.be/VC3K3lFVmcE?t=2745)
+
+Once we get it in Rust, you'll start to see other things like Tokio be able to start depending on it. Really, Tokio through Mio is going to start depending on it, and it'll take time, right? Because a lot of folks don't like to depend on nightly Rust features. So there's always a long tail of "and then, and then, and then." But this is the first step to making it possible for all language toolchains to just work ergonomically, kind of like how they expected, with threads. Hooray!
+
+**Aditya Salunkhe** [46:16](https://youtu.be/VC3K3lFVmcE?t=2776)
+
+I'm so stoked about this. I've been waiting for it for so long.
+
+**Bailey Hayes** [46:22](https://youtu.be/VC3K3lFVmcE?t=2782)
+
+Years, yeah. And it's still not shared-everything threads, which would be cool if you want true full parallelism. True full parallelism has its own nightmare scenarios for folks like CDN providers and others that don't want your guests to be able to just be spawning things and taking over multiple cores, so it's reasonable why that one's taking longer to get the right standard and spec. But what's crazy cool about this is that we give you basically the ABI for it already, and now it's about that core module API getting standardized and spec'd out. And for us at the Component Model layer, we can basically virtualize directly on top of it once that's available. AKA, you don't have to rewrite your binaries to do it.
+
+**Bailey Hayes** [47:22](https://youtu.be/VC3K3lFVmcE?t=2842)
+
+Well, that's it for me. Anything else from anybody else? Okay, I'm going to stop the recording. Thank you.
