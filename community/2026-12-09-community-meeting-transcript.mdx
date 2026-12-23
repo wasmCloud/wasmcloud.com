@@ -1,0 +1,233 @@
+---
+date: '2026-12-09'
+title: 'Transcript: Rust WebAssembly Connection Pooling with SQLx, the Q4 Roadmap, and WASI 0.3.3 Threads for Python'
+description: 'Full transcript of the December 9, 2026 wasmCloud community call: the Q4 roadmap review, a shared SQLx connection pool in a service, benchmarks, and WASI 0.3.3.'
+keywords:
+  - wasmcloud
+  - webassembly
+  - wasm component model
+  - rust webassembly
+  - python webassembly
+  - webassembly kubernetes
+  - webassembly news
+  - wasm components
+  - connection pooling
+  - sqlx
+  - postgres
+  - service component
+  - wasi sockets
+  - k6 benchmarking
+  - wasi 0.3.3
+  - cooperative threads
+  - componentize-py
+  - python sdk
+  - starlingmonkey
+  - jco
+  - openbao
+  - deny-by-default
+image: https://i.ytimg.com/vi/hH2EyG9SbS0/maxresdefault.jpg
+showTitle: true
+slug: 2026-12-09-community-meeting-transcript
+about: wasmCloud
+mentions:
+  - SQLx
+  - Rust
+  - k6
+  - WASIPreview3
+  - Python
+  - componentize-py
+  - StarlingMonkey
+  - JCO
+---
+
+import YouTube from 'react-player/youtube';
+
+**[← Back to watch page](/community/2026-12-09-community-meeting/)**
+
+<YouTube url="https://www.youtube.com/watch?v=hH2EyG9SbS0" />
+
+<div style={{textAlign: 'right', marginTop: '0.25rem', marginBottom: '2rem'}}>
+  <small>
+    <a href="https://www.youtube.com/watch?v=hH2EyG9SbS0" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
+  </small>
+</div>
+
+{/* truncate */}
+
+## Transcript
+
+**Bailey Hayes** [0:10](https://youtu.be/hH2EyG9SbS0?t=10)
+
+Hey folks, we're up live for wasmCloud Wednesday for Wednesday, December 9. I have kind of a short agenda today because we've been doing a lot of things, so if folks have stuff that they want to talk through, definitely raise your hand or post it in the chat, and we can dive in.
+
+I figured the first thing we should do is go ahead and go back through our project board, because we haven't done that in a hot minute. So I did some curation of that this morning, and I'll show you where we're at for the quarter.
+
+<img src="/img/community/2026-12-09/image001.webp" alt="wasmCloud Roadmap project board filtered to Q4 2026, with three items in Triage, five in Ready for Work, and four in Completed" />
+
+**Bailey Hayes** [0:52](https://youtu.be/hH2EyG9SbS0?t=52)
+
+So over here, got some things done already. We are now publishing our wash runtime and our wash CLI to crates.io. So that's something that we've knocked out this quarter, and that's nice. If folks have started using that, would love feedback if there are any issues there. But as far as I'm aware, it's all working, and that was part of our release last week.
+
+**Bailey Hayes** [1:19](https://youtu.be/hH2EyG9SbS0?t=79)
+
+Then for this one, what Victor's built is a customizable cache that anybody can plug their distributed cache into, and so that one has landed, merged, and was part of the release. We did workload identity built on mutual TLS, and we also extended the scope considerably to also include secret brokering and credential brokering built on top of the identity used for workload identity, and we went through and did a dive on that the past couple weeks.
+
+We also had an outside contributor who I want to give a big shout out to. Thank you, who came in and did the external NATS example that we wanted to get done, and so I just merged that one. So it's technically already there, and if you go to our docs on main, which is how I think a lot of people do, they can just go ahead and run the example for running external NATS.
+
+**Bailey Hayes** [2:27](https://youtu.be/hH2EyG9SbS0?t=147)
+
+For this one, I had previously created a PR, and then this morning I refreshed that PR. Let me pull this one up. This is one that I've always wanted to build out because it shows the power and reason of why you would want a service component, so a long-lived component that's stateful, with ephemeral components that go along with it.
+
+<img src="/img/community/2026-12-09/image002.webp" alt="Draft pull request 5386, feat(templates): add http-sqlx-postgres shared-pool example, describing stateless users and todos components and a long-lived service that owns the pool" />
+
+If we go through the README here, it takes you through. So let's do a view of this. It's got a couple different diagrams, but basically the way this example works is you make an HTTP request, and you either are trying to interact with the REST API for users or the REST API for to-dos. We route that to the individual components that make up the application: the to-dos component or the users component.
+
+**Bailey Hayes** [3:18](https://youtu.be/hH2EyG9SbS0?t=198)
+
+Each one of those is actually just using off-the-shelf SQLx. So they think they're talking directly to a Postgres database, but they're actually not. We're doing an interesting trick where we do loopback by default for all our components. So we give you a virtual network to talk to, and that's coming right back to this long-lived service that is the thing that is actually holding on to that shared pool of connections. And it's actually this piece that's making the request out of the host using the real credentials to talk to Postgres.
+
+<img src="/img/community/2026-12-09/image003.webp" alt="Workload diagram from the README: a long-lived service with a wasi:http handler and a shared pool of pre-authenticated sessions, todos and users components connecting over loopback 127.0.0.1:6432 with no credentials, and wasi:sockets to Postgres with credentials held only by the service" />
+
+And so you can imagine a lot of different interesting architectures that you're able to build on top of something like this, where you can factor out your app to have client-side connection caching, and basically have something like this that acts sort of like a host component, but it's actually tenanted to your workload.
+
+**Bailey Hayes** [4:13](https://youtu.be/hH2EyG9SbS0?t=253)
+
+There's a couple different reasons why this shape is handy. It's nice that only one of these components needs to have the credentials to egress out. Only it needs to know what Postgres it wants to talk to, and even that now with credential brokering can be factored into the host. So it would only be doing credential brokering for one of the components in the workload.
+
+What's nice too is that both users and to-dos are able to share that pool. So going back up, if these were the ones that were holding on to the pool, right? They're not sharing it. They each have their own. Whereas in this scenario, it's one pool shared across both of them.
+
+And in theory, a lot of people are going to have one Postgres server, or maybe a second one, but for the most part, everybody's going to have one Postgres server, and they're all going to be connected to it directly. And just like this example, each one has their own table, basically, that they're managing. And so I also included a flow diagram for how this works, basically breaking out how you actually make these requests, and what's interesting is... yeah. Oh, from who? Hello. Hey, Frank.
+
+<img src="/img/community/2026-12-09/image004.webp" alt="Sequence diagram from the README showing the users and todos SQLx clients, the service pool, and Postgres, including session reset with ROLLBACK and DISCARD ALL and what happens when a reset or the upstream fails" />
+
+**Frank Schaffa** [5:29](https://youtu.be/hH2EyG9SbS0?t=329)
+
+Sorry. Quick question. If you go back up to your modules where you have the pre-authenticated...
+
+**Bailey Hayes** [5:42](https://youtu.be/hH2EyG9SbS0?t=342)
+
+This one here?
+
+**Frank Schaffa** [5:43](https://youtu.be/hH2EyG9SbS0?t=343)
+
+Yeah. So there, I'm just wondering: are you rotating credentials or certificates within this shared pool? So how do you make sure that this is, let's say, updating, so if somebody captures this, it won't be long-lived?
+
+**Bailey Hayes** [6:06](https://youtu.be/hH2EyG9SbS0?t=366)
+
+Yeah, a lot of this is done actually by SQLx itself, which is a popular crate in the ecosystem, and the logic is all built into the service. So this isn't something that's done by wasmCloud. It's something that you would own, however you wanted to do that. And in our scenario, when we're doing that kind of routing, the pool is managed here. So in that authentication example, what we're really saying is we've made a TCP connection to the database, and we're holding on to that in the pool. And when that fails, right now this example rotates it.
+
+<img src="/img/community/2026-12-09/image005.webp" alt="Rust source of the service, lib.rs, showing the run function that binds the pooler address, prewarms sessions, and runs the accept loop" />
+
+There's, as you can tell, actually not a lot of code to the service. It's just this one file. I mean, we did get to 1,000 lines, but definitely the case is that doing cert management, all that kind of stuff, that's left up to the user. But you can imagine doing whatever you wanted to do directly on this service.
+
+**Frank Schaffa** [7:08](https://youtu.be/hH2EyG9SbS0?t=428)
+
+And if you go back to the diagram, the module itself that is being used, so this long-lived service...
+
+**Bailey Hayes** [7:26](https://youtu.be/hH2EyG9SbS0?t=446)
+
+Yeah, it's that source code I just showed.
+
+**Frank Schaffa** [7:29](https://youtu.be/hH2EyG9SbS0?t=449)
+
+Right, no, I understand, but I'm just wondering if that can be out of scope. What I'm trying to say is, can we make sure that the users cannot change it? So this is, let's say, a module which is managed by the infrastructure, so folks cannot come in and modify things or capture data from it, and so forth.
+
+**Bailey Hayes** [7:58](https://youtu.be/hH2EyG9SbS0?t=478)
+
+Yeah, we should probably talk about the other architectural patterns that we support. The first one is that we have a wasmCloud Postgres plugin, right? And that one is very much operator-owned on how it gets configured. You can, inside wasmCloud, set workload config deny, and when you do that, it means plugin binding configuration settings cannot come from workloads, from the tenants. And that works really well for something that's like a built-in plugin, or a host component plugin, which is not what the wasmCloud Postgres one is. That's a native built-in plugin, but you can imagine somebody else building their own. You could even do a SQLx host component plugin, let's say, if somebody did that, following a lot of the same stuff here.
+
+In that scenario, and honestly, I could take this exact same code that's in the service and create a host component plugin. And if I did that and I set workload config deny, then these individual components would not be able to change things like the connection string or anything like that of the actual plugin settings itself.
+
+And that's the primary use, and that's also why we haven't had this example for a long time. I already demonstrated the pattern that I think is best, right? And that is what's mainly documented. This is another one, somewhat contrived, because we already have a Postgres example that is the best practice. But there's plenty of cases where people want to just use SQLx and they don't want to use our wasmCloud Postgres bindings. So okay, well, if you want to do client-side connection pooling and do your own thing, if you want to do it by tenant, then you can do it this way with the service. So a team could choose to have the whole thing, like the management of the whole database, as one workload, and then you get this pattern. And I think this one was really worthwhile showing because we have a bunch of other examples that show the host component plugin side working.
+
+**Frank Schaffa** [10:09](https://youtu.be/hH2EyG9SbS0?t=609)
+
+Okay, great.
+
+**Bailey Hayes** [10:13](https://youtu.be/hH2EyG9SbS0?t=613)
+
+Yeah. Any other questions on this one? Anyways, I think the main thing I just wanted people to take away from this is that you can use services as long-lived components that hold on to a connection store. That you can use things like SQLx, so things that actually depend on sockets. I wasn't creative and didn't come up with some other crate that uses sockets, but maybe NATS would be one that would be a different alternative of this. But still do client-side connection pooling inside the workload itself. So that's that demo.
+
+And so right now I have it in draft. So if there's changes we want to make to it, easy peasy. I think there's a wealth of different kinds of architectures that we can show. So that one we should be able to have knocked out soon.
+
+**Bailey Hayes** [11:17](https://youtu.be/hH2EyG9SbS0?t=677)
+
+I don't believe we've done additional updates to our k6 benchmarking, but this one's available to folks if they're interested in doing k6 type work. We sketched out some of the higher-level things we'd want to see. However, I should call out that we have done a ton of work over the past quarter on wasmCloud itself when it comes to benchmarking in general. Actually, maybe we should just go to Are we fast yet?
+
+So we've showed a ton of stuff on our work towards density, and we've changed our benchmarking stuff so that you can have somebody give you a really nice ARM runner in AWS, for example, and we can attach and run benchmarks against hosts that people provide, or we can run against the Hetzner box that Cosmonic contributed to wasmCloud, and we've expanded these out quite a bit. Let me do all refs, and so we can look at where we've been running for different things.
+
+<img src="/img/community/2026-12-09/image006.webp" alt="Are we fast yet? page for wasmCloud, the wash-runtime bench history on a dedicated Hetzner host, with HTTP invocation charts showing a recent spike" />
+
+These spikes here are actually something that I'm investigating right now. This is not on main, but in my PR that I'm working on for upgrading to Wasmtime 51. So I run this stuff all the time, you can see.
+
+**Bailey Hayes** [12:46](https://youtu.be/hH2EyG9SbS0?t=766)
+
+So there's been a ton of work towards benchmarking, but where we want this issue in particular to drive us towards is that a lot of what I was showing were micro-benchmarks, and there are always interesting interactions that can happen when it comes to running inside Kubernetes, for example. And so that's why we use k6 to test in the Kubernetes environment. We did do a massive amount of work, however, in our operator to be able to hit these numbers, and I don't have a good k6 benchmark that captures all that work. So this is still a job to be done that would be really helpful to have.
+
+<img src="/img/community/2026-12-09/image007.webp" alt="Issue 5652, Expand k6 benchmarking, with its motivation, proposed scope, and four sub-issues for k6 benches" />
+
+**Bailey Hayes** [13:28](https://youtu.be/hH2EyG9SbS0?t=808)
+
+We haven't done the interface design and composition best practices. It's something that I want to get to. I did, however, do some of this in the form of a skill, which maybe is part of the answer here. So if you go into WIT interface design, this covers part of that. It definitely doesn't cover when you should compose, when not to compose, when to do workloads as individual components, when to do a service and a component scenario like I showed earlier, et cetera. But if you want to know how to design WIT like I do, this will get you a little bit closer to what I do to start. So that's that.
+
+<img src="/img/community/2026-12-09/image008.webp" alt="The wit-interface-design skill in the cosmonic-labs/skills repository, with files for async and resources, capability grants, conventions, errors and enums, HTTP-derived patterns, and versioning" />
+
+**Bailey Hayes** [14:22](https://youtu.be/hH2EyG9SbS0?t=862)
+
+I did update this one this morning because I released WASI 0.3.3 yesterday, which was cool, and that's the first release that expects you to have support for cooperative threads. So getting that WASI release is the first step in a number of upstream changes to make that real. So now that that's available, things like the WASI SDK can enable cooperative threads by default. CPython can depend on that version of the WASI SDK and enable cooperative threads. And then thread create inside Python will just work, TM, for them all of a sudden, and that will help a number of things pass.
+
+<img src="/img/community/2026-12-09/image009.webp" alt="Issue 5649, Spike: Python SDK and template, with Bailey's comment that WASI 0.3.3 was released and upstream work to enable cooperative threads by default is ongoing" />
+
+**Bailey Hayes** [15:04](https://youtu.be/hH2EyG9SbS0?t=904)
+
+There's already been really great work between Alex and Joel on upstream componentize-py, and a little bit in CPython from Brett Cannon, using a WASI SDK that had this behind a flag and getting that to work and proving that it will work great, and it passes a bunch more tests. So I think if folks are interested, it's still the case that I think we need to push on the work in upstream CPython and componentize-py to make sure that's all on main and in release versions, and then we're ready inside wasmCloud to create a Python SDK that builds on top of all of that.
+
+And our Python SDK is pretty lightweight, I would expect. I would want it to look a lot like our TypeScript one, which isn't even really an SDK. We just kind of call it that because people think that way. It's really more about equipping people and their LLMs to have a lot of different examples of how to do things the canonical way with the canonical projects that they always use, and how to write idiomatic code in their language and still have that compile to WebAssembly. So that one is available for people who are geeked out on Python.
+
+**Bailey Hayes** [16:15](https://youtu.be/hH2EyG9SbS0?t=975)
+
+And if you do start that work, I would say coordinate over in Zulip. Actually, let me see if I can pull that up. Yeah, let me jump around. So inside Zulip for the Bytecode Alliance, there's SIG Guest Languages, and there's a JavaScript subgroup that Victor runs. Thank you, Victor. But there's also the Python one, and they continuously post things in here and coordinate work. So this is a good place to start on a lot of that.
+
+**Victor Adossi** [16:42](https://youtu.be/hH2EyG9SbS0?t=1002)
+
+Yeah. And I wanted to note we actually had a JS meeting today. A lot of times the JS meeting basically gets canceled if no one has anything super important. But basically, new StarlingMonkey NG, or StarlingMonkey Next Generation, is getting really close to being able to get used everywhere. Basically just pending some architectural reviews, actually.
+
+And also we talked about how to deal with all the guest toolchains that are coming, because obviously there will be a lot. I'm not sure if everyone has noticed, but a lot of people are making things compile to WebAssembly, and they have been for months at this point, especially in the agent use case.
+
+**Victor Adossi** [17:27](https://youtu.be/hH2EyG9SbS0?t=1047)
+
+For example, Pi, the very popular agent harness, they have their own JS engine called djs. So for people who don't know what Pi is, Pi is basically a CLI tool, and they actually have Pi Durable now, which runs on Cloudflare Workers. But so this harness, they have their own JavaScript engine that he vibed out, and they're going with it to run code. So if you go to, I think their Earendil, I think it was the second link or whatever. I think if you just change pi to djs at the top, you'll go straight to their thing.
+
+<img src="/img/community/2026-12-09/image010.webp" alt="README for djs, a small JavaScript and TypeScript engine written in no_std Rust and built mainly for wasm32, listing one arena, suspend anywhere, persistence, no AST, and deterministic as design points" />
+
+Yeah. So this is basically QuickJS, basically. And most people just find QuickJS and then do something with QuickJS. But it's interesting. One of his use cases here was that he wanted to be able to snapshot really easily and just move stuff. But anyway, in a world where we have tons of these, trying to figure out how all of them work together warranted a meeting, actually, so we did it. We didn't decide everything, but it was actually useful.
+
+**Bailey Hayes** [18:45](https://youtu.be/hH2EyG9SbS0?t=1125)
+
+Are you making changes to JCO to support it?
+
+**Victor Adossi** [18:48](https://youtu.be/hH2EyG9SbS0?t=1128)
+
+Yeah, it was actually more of a thing where it's like we can't. So for example, when we generate types, we can't generate types for everybody like we used to, because there was one ComponentizeJS, basically, and ComponentizeJS had a dependency on JCO, and JCO had a dependency on ComponentizeJS, weirdly. There's a whole thing there. But guest engines probably have to do their own generation. That's one of the things that came out. JCO can't actually try and generate types for everybody, because everyone will make different choices on which types they want to use, and when they want to convert versus when they don't want to convert, and all this other stuff. So, yeah, basically, JCO will find a way to support everybody, but the stance is most things should probably have their own type generation that we can plug into.
+
+**Bailey Hayes** [19:48](https://youtu.be/hH2EyG9SbS0?t=1188)
+
+Cool. Any questions for Victor on that one? Sweet. So there's plenty of opportunity to consider more things to add, not just to create a Python SDK, but also building out our TypeScript stuff, and also adding to awesome-wasmcloud. So we actually got some new cool things in here. Shreya demoed this, it might have been two weeks ago now, but showed this off in our wasmCloud community call, which was super awesome.
+
+**Bailey Hayes** [20:31](https://youtu.be/hH2EyG9SbS0?t=1231)
+
+I've recently tossed up OpenBao as well, which I think people would be really into. We have a use case to support inside wasmCloud, which is that people don't necessarily want to use the external secrets provider. They want to bring their own, whatever that might be. One that I thought might be pretty popular is OpenBao or Vault, and be able to connect to that in a secure way. And so that's what this one shows off as a host component plugin. And then other workloads can basically bind to it and say, "I want my secrets from it." So that's what that one is.
+
+<img src="/img/community/2026-12-09/image011.webp" alt="Pull request 16 in awesome-wasmcloud, Add openbao, describing an OpenBao and Vault KV v2 host component that supplies secrets to the host broker" />
+
+**Bailey Hayes** [21:21](https://youtu.be/hH2EyG9SbS0?t=1281)
+
+And this is just going to be, I think, an ongoing one. I think we probably really should consider adding some more things. I threw out these ideas. I should break them up into individual tickets, because I've found if I do that and I say help wanted, awesome people like Goldloli will come in and knock them out. So that's on me for not having broken it down further. But yeah, those are up. If somebody else wants to help me break them down, thank you. I would appreciate that too. I'm really bad about that. But yeah, that one's there.
+
+Victor's actually taken on a good chunk of this already. And Victor, I DM'd you earlier. I don't know if you saw. I was like, hey, it would be cool if we just close the rest of this out and have our CONTRIBUTING.md point at the stuff that you set up already, and then we can have this one knocked out on the roadmap. And at that point, I think we're looking pretty good. Thanks, man.
+
+**Bailey Hayes** [22:32](https://youtu.be/hH2EyG9SbS0?t=1352)
+
+Did I cover it all? Yeah, we walked through it all, I think. If we get all of these things knocked out, which I kind of think we can, except this one's looking very risky. Which is, you know, we would have done a bad job if we were able to knock out everything, because then we weren't aggressive enough. So great job on knocking out some of these big rocks that we had planned for this quarter. Questions or other things people want to talk through?
+
+Sweet. I'm going to stop the recording now.
