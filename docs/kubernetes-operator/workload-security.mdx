@@ -66,6 +66,22 @@ components:
 
 Entries are matched case-insensitively against the request's host (no scheme, no path). A leading wildcard like `*.example.com` matches any subdomain but not the bare `example.com` — list both if you need both. When `allowedHosts` is non-empty, any outbound HTTP request whose host doesn't match an entry is blocked by the host before it leaves the process. Since 2.10.0 the denial reaches the guest as a handleable `http-request-denied` error rather than a trap, for WASI 0.2 and 0.3 components alike. This is enforced at the wasmCloud level, independently of any Kubernetes NetworkPolicy.
 
+An entry can also carry a scheme or a port (`https://api.example.com`, `api.example.com:8443`, `https://*.example.com`), and the request's port is checked against it. Ports compare the request's effective port, its explicit port or else its scheme's default:
+
+| Entry | Ports it admits |
+|---|---|
+| `api.example.com:8443`, `https://api.example.com:8443` | 8443 only |
+| `https://api.example.com`, `https://*.example.com` | 443 only |
+| `http://10.0.0.5`, `http://10.0.0.5:80` | 80 only |
+| `api.example.com`, `*.example.com` | any port |
+| `postgres://db.internal` (a scheme with no known default) | any port |
+
+An entry with a scheme also requires the request to use that scheme. To allow every port on a host, list the bare host.
+
+:::warning[Changed in 2.14.1]
+Before 2.14.1, a URL entry with no port, or with its scheme's default port, admitted every port on its host over `wasi:http` ([GHSA-vwh3-m28w-mr22](https://github.com/wasmCloud/wasmCloud/security/advisories/GHSA-vwh3-m28w-mr22)). A workload that relied on that to reach another port is refused after upgrading; name the port in the entry.
+:::
+
 The policy fails closed: if `allowedHosts` is empty or the field is omitted, all outbound HTTP requests are denied. To allow unrestricted outbound HTTP, set `allowedHosts: ["*"]` explicitly.
 
 Local development behaves differently: `wash dev` substitutes an allow-all policy when the project declares none, so dev-loop workloads make outbound HTTP freely. Since 2.12.0 that applies when the `workload:` section is **absent entirely**, not only when `workload:` is present with `allowedHosts` omitted — in 2.11.0 a project with no `workload:` block at all resolved to an empty allowlist and `wash dev` denied every outbound request. An explicit `allowedHosts: []` still denies everything, in dev as anywhere else. `wash dev` now logs a line when the effective policy admits every host, so the allow-all is visible rather than assumed.
