@@ -1,0 +1,94 @@
+---
+title: 'wasmCloud 2.14.1: allowedHosts ports, Wasmtime 48.0.12, and an atomic KV increment'
+authors: [ricochet]
+date: '2026-12-28'
+description: 'wasmCloud 2.14.1 fixes GHSA-vwh3-m28w-mr22, where a wasi:http request could reach any port on a host its allowedHosts URL entry named, updates Wasmtime to 48.0.12 for three advisories, and makes the NATS keyvalue increment atomic.'
+slug: wasmcloud-2-14-1-release
+about: wasmCloud
+image: './images/2.14-blog-header.webp'
+mentions: [WebAssembly, Wasmtime, wash, WASI, NATS, capabilityBasedSecurity, denyByDefault]
+---
+
+![wasmCloud 2.14.1 release banner](./images/2.14-blog-header.webp)
+
+[wasmCloud 2.14.1](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.1) is a security release. We recommend that every 2.x host upgrade:
+
+- **`allowedHosts` URL entries pin their port.** A `wasi:http` request could reach any port on a host whose `allowedHosts` URL entry named no port or named the scheme's default port. This is [GHSA-vwh3-m28w-mr22](https://github.com/wasmCloud/wasmCloud/security/advisories/GHSA-vwh3-m28w-mr22), rated medium (5.4). The fix tightens existing policies, so read [Before you upgrade](#before-you-upgrade)
+- **Wasmtime 48.0.12** for RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693
+- **An atomic NATS keyvalue increment.** Concurrent increments on the `nats` keyvalue plugin lost updates or failed
+
+{/* truncate */}
+
+## At a glance
+
+| Area | 2.14.0 | 2.14.1 |
+|---|---|---|
+| `http://10.0.0.5:80` over `wasi:http` | any port | 80 |
+| `https://api.example.com` over `wasi:http` | any port | 443 |
+| `https://*.example.com` over `wasi:http` | any port | 443 |
+| Bare hosts (`api.example.com`) | any port | any port (unchanged) |
+| Wasmtime | 48.0.11 | 48.0.12 |
+| `increment` on the `nats` keyvalue plugin | lost concurrent updates | atomic, retried on conflict |
+| TLS crypto provider | aws-lc-rs, with ring linked in | aws-lc-rs only |
+
+## `allowedHosts` URL entries pin their port
+
+An `allowedHosts` entry can be a bare host (`api.example.com`), a host and port (`api.example.com:8443`), a URL (`https://api.example.com`), or a wildcard (`*.example.com`, `https://*.example.com`). The raw-socket policy has always read a URL entry's port as its scheme's default when the entry names none, so `https://api.example.com` meant port 443 for a `wasi:sockets` connection.
+
+The `wasi:http` path did not. The URL parser drops a scheme's default port, so `http://10.0.0.5:80` and `http://10.0.0.5` were stored the same way, with no port. The `wasi:http` check then treated "no port" as "any port", and a component granted `http://10.0.0.5:80` could send HTTP requests to port 2375 or any other port on that address. The target doesn't have to run an HTTP server: a plain TCP service receives the request line, headers, and the component's body.
+
+The bypass was limited to `wasi:http` on the hosts a spec already names. Raw sockets, loopback grants, and `host.wasmcloud.internal` already compared the effective port, and no entry ever let a component reach a host it was not granted.
+
+From 2.14.1, every entry form uses one port rule, on every path:
+
+- An entry with an explicit port matches only that port.
+- An entry with a scheme and no port matches only the scheme's default port: 80 for `http` and `ws`, 443 for `https` and `wss`.
+- An entry with no scheme and no port, or with a scheme that has no known default (`postgres://`), matches any port.
+
+Requests are compared on their effective port too, so `api.example.com:443` now also matches `https://api.example.com/`, where before it required the request to spell out `:443`.
+
+The bug is in every release from 2.3.0 through 2.14.0. The advisory lists the `wash` and `wash-runtime` crates from 2.13.0, the first versions published to crates.io, but `wash` binaries and host images from 2.3.0 on carry it too. Thanks to [90ICEDA](https://github.com/90ICEDA) for the report.
+
+## Wasmtime 48.0.12
+
+2.14.1 moves to Wasmtime 48.0.12, which fixes three advisories published on December 17:
+
+- [RUSTSEC-2026-0691](https://rustsec.org/advisories/RUSTSEC-2026-0691) ([GHSA-gcf4-4grr-pjg8](https://github.com/bytecodealliance/wasmtime/security/advisories/GHSA-gcf4-4grr-pjg8)): a nested Wasm entry on an async fiber got a fresh stack limit, so a guest could abort the host.
+- [RUSTSEC-2026-0692](https://rustsec.org/advisories/RUSTSEC-2026-0692) ([GHSA-pjcp-54pf-p75p](https://github.com/bytecodealliance/wasmtime/security/advisories/GHSA-pjcp-54pf-p75p)): Winch could desynchronise the native stack pointer on `table.copy`, `table.fill` and `table.init`. wasmCloud builds Wasmtime with Cranelift only, so this one does not reach `wash` or the published images. Embedders who enable Winch in their own build should upgrade.
+- [RUSTSEC-2026-0693](https://rustsec.org/advisories/RUSTSEC-2026-0693) ([GHSA-2fwf-9c8x-wc25](https://github.com/bytecodealliance/wasmtime/security/advisories/GHSA-2fwf-9c8x-wc25)): garbage collection on another thread could miss Wasm stack roots and panic the host. Wasm GC is on by default in wasmCloud.
+
+## An atomic NATS keyvalue increment
+
+`increment` on the `nats` keyvalue plugin wrote a new key with a plain put, so concurrent writers overwrote each other: 20 concurrent increments of a missing key ended at 1, with no errors. On an existing key it returned `WrongLastRevision` to the guest instead of retrying. It now reads the entry, writes on the revision it read, and retries on conflict up to 16 times, the same approach the multiplexed backend already used.
+
+## Smaller fixes
+
+- **No more `ring`.** `wash-runtime` no longer enables Wasmtime's ring-backed TLS features, and `reqwest` and `tokio-postgres-rustls` moved to versions that don't use ring, so every TLS connection uses the aws-lc-rs provider. `wash`'s own HTTPS clients (WIT downloads and update checks) trust the compiled-in webpki roots plus the platform store, so they keep working in containers with no CA bundle and honour `SSL_CERT_FILE` and corporate roots.
+- **Size caps.** Postgres `money`, `inet` and `cidr` values, and some negative numerics, could grow a result buffer past the size the result ceiling charged for it. They now stay within it.
+
+## Before you upgrade
+
+Check your `allowedHosts` URL entries. A workload that reached a non-default port through a URL entry with no port is now refused with `HttpRequestDenied`. To keep that access, name the port:
+
+```yaml
+allowedHosts:
+  - "https://api.example.com:8443"
+```
+
+To allow every port on a host, drop the scheme:
+
+```yaml
+allowedHosts:
+  - "api.example.com"
+```
+
+This applies to `wash host`, the Kubernetes operator, embedded hosts, and `wash dev`. 2.14.1 has no CRD changes.
+
+## Keep reading
+
+- [GHSA-vwh3-m28w-mr22](https://github.com/wasmCloud/wasmCloud/security/advisories/GHSA-vwh3-m28w-mr22)
+- [Restricting outbound HTTP with `allowedHosts`](/docs/kubernetes-operator/workload-security#restricting-outbound-http-with-allowedhosts)
+- [Verify wasmCloud releases](/docs/verify-releases)
+- [The full changelog](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.1)
+
+As always, if you have questions, join us in the [wasmCloud Slack](https://slack.wasmcloud.com/) or at the [weekly community meeting](/community).
