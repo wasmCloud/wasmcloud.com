@@ -13,7 +13,7 @@ mentions: [WebAssembly, Wasmtime, wash, WASI, NATS, capabilityBasedSecurity, den
 
 [wasmCloud 2.14.1](https://github.com/wasmCloud/wasmCloud/releases/tag/v2.14.1) is a security release. We recommend that every 2.x host upgrade:
 
-- **`allowedHosts` URL entries pin their port.** A `wasi:http` request could reach any port on a host whose `allowedHosts` URL entry named no port or named the scheme's default port. This is [GHSA-vwh3-m28w-mr22](https://github.com/wasmCloud/wasmCloud/security/advisories/GHSA-vwh3-m28w-mr22), rated medium (5.4). The fix tightens existing policies, so read [Before you upgrade](#before-you-upgrade)
+- **`allowedHosts` URL entries pin their port.** A `wasi:http` request could reach any port on a host granted by an `allowedHosts` entry with a scheme and no port (`https://api.example.com`, `https://*.example.com`) or with the scheme's default port (`https://api.example.com:443`). This is [GHSA-vwh3-m28w-mr22](https://github.com/wasmCloud/wasmCloud/security/advisories/GHSA-vwh3-m28w-mr22), rated medium (5.4). The fix tightens existing policies, so read [Before you upgrade](#before-you-upgrade)
 - **Wasmtime 48.0.12** for RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693
 - **An atomic NATS keyvalue increment.** Concurrent increments on the `nats` keyvalue plugin lost updates or failed
 
@@ -59,7 +59,7 @@ The bug is in every release from 2.3.0 through 2.14.0. The advisory lists the `w
 
 ## An atomic NATS keyvalue increment
 
-`increment` on the `nats` keyvalue plugin wrote a new key with a plain put, so concurrent writers overwrote each other: 20 concurrent increments of a missing key ended at 1, with no errors. On an existing key it returned `WrongLastRevision` to the guest instead of retrying. It now reads the entry, writes on the revision it read, and retries on conflict up to 16 times, the same approach the multiplexed backend already used.
+`increment` on the `nats` keyvalue plugin wrote a new key with a plain put, so concurrent writers overwrote each other: 20 concurrent increments of a missing key ended at 1, with no errors. On an existing key it returned `WrongLastRevision` to the guest instead of retrying. It now reads the entry and writes on the revision it read. On a conflict it waits a short, jittered backoff (1 ms, doubling up to 50 ms) and tries again. After 64 attempts it returns an error to the guest rather than silently losing an update.
 
 ## Smaller fixes
 
@@ -68,19 +68,24 @@ The bug is in every release from 2.3.0 through 2.14.0. The advisory lists the `w
 
 ## Before you upgrade
 
-Check your `allowedHosts` URL entries. A workload that reached a non-default port through a URL entry with no port is now refused with `HttpRequestDenied`. To keep that access, name the port:
+Check every `allowedHosts` entry that has a scheme. Each of these now admits only the scheme's default port over `wasi:http`:
+
+- a URL with no port: `https://api.example.com`
+- a URL with the default port: `https://api.example.com:443`, `http://10.0.0.5:80`
+- a scheme wildcard: `https://*.example.com`
+
+A request from such a grant to any other port is now refused with `HttpRequestDenied`. To keep that access, add an entry for each port the workload uses, with its scheme:
 
 ```yaml
 allowedHosts:
+  - "https://api.example.com"
   - "https://api.example.com:8443"
+  - "https://*.example.com:8443"
 ```
 
-To allow every port on a host, drop the scheme:
+Don't drop the scheme to get every port back. A bare host such as `api.example.com` admits every port and plain `http://` as well, which is wider than the old grant ever was.
 
-```yaml
-allowedHosts:
-  - "api.example.com"
-```
+Check component plugins too. A host component plugin's `allowedHosts` goes through the same check, so a secrets plugin granted `https://vault.internal` can no longer reach Vault on port 8200. Plugin grants live under `runtime.hostGroups[].plugins[]` in the Helm chart and under `host.plugins[]` in a `wash host` config file.
 
 This applies to `wash host`, the Kubernetes operator, embedded hosts, and `wash dev`. 2.14.1 has no CRD changes.
 
