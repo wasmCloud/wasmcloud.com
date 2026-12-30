@@ -14,7 +14,7 @@ const CALENDAR = `https://calendar.google.com/calendar/render?${new URLSearchPar
 })}`;
 
 const Links = {
-  YOUTUBE: 'https://youtube.com/live/foJqxhv3uKY',
+  YOUTUBE: 'https://youtube.com/live/jJhfk-luzxo',
   PLAYLIST: 'https://www.youtube.com/@wasmCloud/streams',
   CALENDAR,
   // CNCF (LFX) project meetings calendar; offers an iCal feed to subscribe to.
